@@ -33,6 +33,9 @@ const radarEngine = {
   imageCache: new Map(),         // url -> HTMLImageElement (bounded to active timestamps)
   loadingPromises: new Map(),    // url -> Promise (in-flight request deduplication)
   basemapCache: new Map(),       // locKey -> HTMLCanvasElement (1 static satellite basemap per location)
+  processedCloudCache: new Map(), // url -> { canvas, hasGoes, ts } (LRU-bounded broadcast cloud shader cache)
+  maxProcessedClouds: 18,
+  satRefTimestamp: null,
   renderBuffer: null,            // Reusable offscreen double-buffer canvas (zero-tearing atomic blit)
   timestamps: [],
   satTimestamps: [],
@@ -316,6 +319,14 @@ const radarEngine = {
         this.imageCache.delete(url);
       }
     }
+    if (this.processedCloudCache) {
+      for (const [url, entry] of this.processedCloudCache.entries()) {
+        if (entry && entry.ts && !validTsSet.has(String(entry.ts))) {
+          destroyCanvas(entry.canvas);
+          this.processedCloudCache.delete(url);
+        }
+      }
+    }
   },
 
   // Fetch the latest radar and satellite cloud timestamps (defaults to ECCC GeoMet WMS, falls back to Weather.com TileServer)
@@ -326,12 +337,15 @@ const radarEngine = {
       for (let i = count - 1; i >= 0; i--) {
         radarTs.push(latestRadarTs - i * 360);
       }
-      const currHourTs = Math.floor((Date.now() / 1000) / 3600) * 3600;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const latestHourTs = Math.floor(nowSec / 3600) * 3600;
       const satCount = Math.min(6, count);
       const satTs = [];
       for (let j = 0; j < satCount; j++) {
-        satTs.push(currHourTs + (j - 3) * 3600);
+        satTs.push(latestHourTs - (satCount - 1 - j) * 3600);
       }
+      const refAnchor = Math.min(satTs[0] - 3600, nowSec - 10800);
+      this.satRefTimestamp = Math.floor(refAnchor / 21600) * 21600;
       this.timestamps = radarTs;
       this.satProduct = 'HRDPS.CONTINENTAL_NT';
       this.satTimestamps = satTs;
@@ -660,11 +674,13 @@ const radarEngine = {
       const reqH = Math.round(bounds.height || 1080);
 
       let layerParam = 'LAYERS=RADAR_1KM_RRAI&STYLES=Radar-Rain_14colors';
+      let isEcccCloud = false;
       if (prod === 'ussat' || prod === 'sat' || prod === 'HRDPS.CONTINENTAL_NT' || prod === 'RDPS_10km_TotalCloudCover' || prod === 'satellite') {
+        isEcccCloud = true;
         const isBroad = loc && (
           loc.zoom <= 6.2 ||
-          (loc.name && /canada|national|couverture/i.test(loc.name)) ||
-          (loc.key && /satellite|national|canada/i.test(loc.key))
+          (loc.name && /\b(canada|national)\b/i.test(loc.name)) ||
+          (loc.key && /\b(national|canada)\b/i.test(loc.key))
         );
         if (isBroad) {
           layerParam = 'LAYERS=RDPS_10km_TotalCloudCover&STYLES=CLOUD';
@@ -677,6 +693,24 @@ const radarEngine = {
 
       const tsNum = Number(timestamp) || Math.floor(Date.now() / 1000);
       const isoTime = new Date(tsNum * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      if (isEcccCloud) {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const fallbackRef = Math.floor(Math.min(tsNum - 3600, nowSec - 10800) / 21600) * 21600;
+        const refTs = (this.satRefTimestamp && this.satRefTimestamp <= tsNum - 3600) ? this.satRefTimestamp : fallbackRef;
+        const isoRefTime = new Date(refTs * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+        const url = `https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&BBOX=${minX},${minY},${maxX},${maxY}&CRS=EPSG:3857&WIDTH=${reqW}&HEIGHT=${reqH}&${layerParam}&FORMAT=image/png&TRANSPARENT=TRUE&INTERPOLATION=TRUE&TIME=${isoTime}&DIM_REFERENCE_TIME=${isoRefTime}&ts=${timestamp}`;
+
+        const goesLayer = (loc && Number(loc.lon) < -108) ? 'GOES-West_2km_NightIR' : 'GOES-East_2km_NightIR';
+        const latestGoesTs = Math.floor((nowSec - 1500) / 600) * 600;
+        const goesTs = Math.min(Math.floor(tsNum / 600) * 600, latestGoesTs);
+        const goesIso = new Date(goesTs * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+        const goesW = Math.min(810, reqW);
+        const goesH = Math.min(540, reqH);
+        const goesUrl = `https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&BBOX=${minX},${minY},${maxX},${maxY}&CRS=EPSG:3857&WIDTH=${goesW}&HEIGHT=${goesH}&LAYERS=${goesLayer}&FORMAT=image/png&TRANSPARENT=TRUE&INTERPOLATION=TRUE&TIME=${goesIso}&ts=${timestamp}`;
+
+        return [{ url, goesUrl, isEcccCloud: true, dx: 0, dy: 0, dw: bounds.width, dh: bounds.height }];
+      }
+
       const url = `https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&BBOX=${minX},${minY},${maxX},${maxY}&CRS=EPSG:3857&WIDTH=${reqW}&HEIGHT=${reqH}&${layerParam}&FORMAT=image/png&TRANSPARENT=TRUE&TIME=${isoTime}&ts=${timestamp}`;
       return [{ url, dx: 0, dy: 0, dw: bounds.width, dh: bounds.height }];
     }
@@ -707,10 +741,238 @@ const radarEngine = {
           if (!this.imageCache.has(t.url)) {
             urls.push(t.url);
           }
+          if (t.goesUrl && !this.imageCache.has(t.goesUrl)) {
+            urls.push(t.goesUrl);
+          }
         }
       }
     }
     await this.loadTilesInBatches(urls, 6);
+  },
+
+  // Hermite smoothstep clamped to [0, 1]
+  smoothstep(edge0, edge1, x) {
+    const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+  },
+
+  // Fast separable horizontal+vertical box blur on a Float32Array(w * h)
+  boxBlurFloat(src, w, h, radius) {
+    if (!radius || radius <= 0) return src;
+    const tmp = new Float32Array(w * h);
+    const dst = new Float32Array(w * h);
+    const diam = radius * 2 + 1;
+    for (let y = 0; y < h; y++) {
+      let sum = 0;
+      const row = y * w;
+      for (let dx = -radius; dx <= radius; dx++) {
+        sum += src[row + Math.max(0, Math.min(w - 1, dx))];
+      }
+      for (let x = 0; x < w; x++) {
+        tmp[row + x] = sum / diam;
+        const xAdd = Math.min(w - 1, x + radius + 1);
+        const xSub = Math.max(0, x - radius);
+        sum += src[row + xAdd] - src[row + xSub];
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      for (let dy = -radius; dy <= radius; dy++) {
+        sum += tmp[Math.max(0, Math.min(h - 1, dy)) * w + x];
+      }
+      for (let y = 0; y < h; y++) {
+        dst[y * w + x] = sum / diam;
+        const yAdd = Math.min(h - 1, y + radius + 1);
+        const ySub = Math.max(0, y - radius);
+        sum += tmp[yAdd * w + x] - tmp[ySub * w + x];
+      }
+    }
+    return dst;
+  },
+
+  // Convert ECCC STYLES=CLOUD grayscale blobs + optional GOES IR texture into broadcast luminous white clouds with soft ground shadow
+  processSatelliteCloudPixels(cloudData, goesData, w, h) {
+    const n = w * h;
+    const rawC = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const o = i * 4;
+      const a = cloudData[o + 3];
+      if (a < 8) {
+        rawC[i] = 0;
+        continue;
+      }
+      const luma = (0.299 * cloudData[o] + 0.587 * cloudData[o + 1] + 0.114 * cloudData[o + 2]) / 255;
+      const norm = Math.max(0, Math.min(1, (luma - 0.09) / 0.91));
+      rawC[i] = norm * (a / 255);
+    }
+
+    const smoothC = this.boxBlurFloat(this.boxBlurFloat(rawC, w, h, 2), w, h, 2);
+
+    let field = smoothC;
+    let goesDetail = null;
+    if (goesData && goesData.length === n * 4) {
+      const goesLuma = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const o = i * 4;
+        goesLuma[i] = (0.299 * goesData[o] + 0.587 * goesData[o + 1] + 0.114 * goesData[o + 2]) / 255;
+      }
+      const goesLow = this.boxBlurFloat(this.boxBlurFloat(goesLuma, w, h, 14), w, h, 14);
+      goesDetail = new Float32Array(n);
+      field = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const d = goesLuma[i] - goesLow[i];
+        goesDetail[i] = d;
+        const c = smoothC[i];
+        if (c <= 0.01) {
+          field[i] = 0;
+          continue;
+        }
+        const gate = this.smoothstep(0.08, 0.40, c);
+        field[i] = Math.max(0, Math.min(1, c + d * 2.8 * gate));
+      }
+    }
+
+    const shRadius = Math.max(1, Math.round(4 * w / 810));
+    const shOffX = Math.max(1, Math.round(4 * w / 810));
+    const shOffY = Math.max(1, Math.round(5 * h / 540));
+    const shField = this.boxBlurFloat(field, w, h, shRadius);
+    const out = new Uint8ClampedArray(n * 4);
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        const c = field[i];
+        const ca = c > 0.02 ? Math.pow(this.smoothstep(0.05, 0.94, c), 1.18) * 0.94 : 0;
+
+        let sa = 0;
+        if (x >= shOffX && y >= shOffY) {
+          const sc = shField[(y - shOffY) * w + (x - shOffX)];
+          sa = sc > 0.16 ? this.smoothstep(0.16, 0.85, sc) * 0.30 : 0;
+        }
+
+        if (ca <= 0.002 && sa <= 0.002) continue;
+
+        let shade = 0;
+        if (ca > 0.02 && x > 1 && x < w - 2 && y > 1 && y < h - 2) {
+          const dx = field[i + 2] - field[i - 2];
+          const dy = field[i + 2 * w] - field[i - 2 * w];
+          shade = Math.max(-0.14, Math.min(0.12, (-dx - dy) * 0.65));
+          if (goesDetail) {
+            shade = Math.max(-0.16, Math.min(0.14, shade + goesDetail[i] * 0.45));
+          }
+        }
+
+        const thick = this.smoothstep(0.15, 0.88, c);
+        const cr = Math.max(0, Math.min(255, Math.round(218 + 37 * thick + shade * 165)));
+        const cg = Math.max(0, Math.min(255, Math.round(227 + 28 * thick + shade * 160)));
+        const cb = Math.max(0, Math.min(255, Math.round(240 + 15 * thick + shade * 140)));
+
+        const outA = ca + sa * (1 - ca);
+        if (outA > 0.002) {
+          const invA = 1 / outA;
+          const saRem = sa * (1 - ca);
+          const di = i * 4;
+          out[di] = Math.round((cr * ca + 4 * saRem) * invA);
+          out[di + 1] = Math.round((cg * ca + 12 * saRem) * invA);
+          out[di + 2] = Math.round((cb * ca + 26 * saRem) * invA);
+          out[di + 3] = Math.round(Math.min(1, outA) * 255);
+        }
+      }
+    }
+    return out;
+  },
+
+  // Render an offscreen broadcast-shaded cloud canvas from ECCC cloud + optional GOES IR images
+  buildProcessedCloudCanvas(cloudImg, goesImg) {
+    if (typeof document === 'undefined' || !document.createElement || !cloudImg || !cloudImg.naturalWidth || !cloudImg.naturalHeight) {
+      return null;
+    }
+    const w = Math.min(810, cloudImg.naturalWidth);
+    const h = Math.min(540, cloudImg.naturalHeight);
+    let srcCanvas = null;
+    try {
+      srcCanvas = document.createElement('canvas');
+      srcCanvas.width = w;
+      srcCanvas.height = h;
+      const srcCtx = srcCanvas.getContext('2d');
+      if (!srcCtx) return null;
+      srcCtx.imageSmoothingEnabled = true;
+      srcCtx.drawImage(cloudImg, 0, 0, w, h);
+      const cloudImageData = srcCtx.getImageData(0, 0, w, h);
+
+      let goesImageData = null;
+      if (goesImg && goesImg.complete && goesImg.naturalWidth > 0) {
+        try {
+          srcCtx.clearRect(0, 0, w, h);
+          srcCtx.drawImage(goesImg, 0, 0, w, h);
+          goesImageData = srcCtx.getImageData(0, 0, w, h);
+        } catch (e) {
+          goesImageData = null;
+        }
+      }
+
+      destroyCanvas(srcCanvas);
+      srcCanvas = null;
+
+      const processed = this.processSatelliteCloudPixels(
+        cloudImageData.data,
+        goesImageData ? goesImageData.data : null,
+        w,
+        h
+      );
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = w;
+      outCanvas.height = h;
+      const outCtx = outCanvas.getContext('2d');
+      if (!outCtx) {
+        destroyCanvas(outCanvas);
+        return null;
+      }
+      const outImgData = outCtx.createImageData(w, h);
+      outImgData.data.set(processed);
+      outCtx.putImageData(outImgData, 0, 0);
+      return outCanvas;
+    } catch (e) {
+      if (srcCanvas) destroyCanvas(srcCanvas);
+      return null;
+    }
+  },
+
+  // LRU-cached lookup/synthesis of broadcast-shaded cloud canvas
+  getProcessedSatelliteCanvas(url, cloudImg, goesUrl, goesImg, timestamp) {
+    if (!this.processedCloudCache) {
+      this.processedCloudCache = new Map();
+    }
+    const goesReady = !!(goesImg && goesImg.complete && goesImg.naturalWidth > 0);
+    const existing = this.processedCloudCache.get(url);
+    if (existing && (!goesReady || existing.hasGoes)) {
+      this.processedCloudCache.delete(url);
+      this.processedCloudCache.set(url, existing);
+      return existing.canvas;
+    }
+
+    const canvas = this.buildProcessedCloudCanvas(cloudImg, goesReady ? goesImg : null);
+    if (!canvas) return existing ? existing.canvas : null;
+
+    if (existing) {
+      destroyCanvas(existing.canvas);
+      this.processedCloudCache.delete(url);
+    }
+    this.processedCloudCache.set(url, {
+      canvas,
+      hasGoes: goesReady,
+      ts: timestamp != null ? String(timestamp) : ''
+    });
+
+    const maxEntries = this.maxProcessedClouds || 18;
+    while (this.processedCloudCache.size > maxEntries) {
+      const oldestKey = this.processedCloudCache.keys().next().value;
+      const oldestEntry = this.processedCloudCache.get(oldestKey);
+      if (oldestEntry) destroyCanvas(oldestEntry.canvas);
+      this.processedCloudCache.delete(oldestKey);
+    }
+    return canvas;
   },
 
   // Draw satellite cloud tiles with alpha blending
@@ -723,10 +985,19 @@ const radarEngine = {
     ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
     for (const t of tiles) {
       let img = this.imageCache.get(t.url);
+      let goesImg = t.goesUrl ? this.imageCache.get(t.goesUrl) : null;
+      if (t.goesUrl && !goesImg) {
+        this.loadTileImage(t.goesUrl);
+      }
       if (!img) {
         this.loadTileImage(t.url);
       } else if (img.complete && img.naturalWidth > 0) {
-        ctx.drawImage(img, t.dx, t.dy, t.dw, t.dh);
+        let drawable = img;
+        if (t.isEcccCloud) {
+          const processed = this.getProcessedSatelliteCanvas(t.url, img, t.goesUrl, goesImg, timestamp);
+          if (processed) drawable = processed;
+        }
+        ctx.drawImage(drawable, t.dx, t.dy, t.dw, t.dh);
       }
     }
     ctx.restore();
@@ -1476,7 +1747,7 @@ const radarEngine = {
 
   // Proactive memory cleanup
   releaseMemory() {
-    this.pruneImageCache(this.timestamps, this.satTimestamps);
+    this.pruneImageCache(this.timestamps, this.satTimestamps, this.snowTimestamps);
   },
 };
 
