@@ -1,11 +1,11 @@
 [Desktop Entry]
-Name=IntelliSTAR Touch Launcher
-Comment=IntelliSTAR 1 Touchscreen Broadcast Control Center
-Exec=/home/deck/app/launch-ui.sh
-Icon=/home/deck/app/webroot/images/istarLogo.png
+Name=IntelliSTAR C++ Touch Launcher
+Comment=IntelliSTAR Native C++ OpenGL Broadcast Control Center
+Exec=/home/deck/intellistar-cpp/launch-ui.sh
+Icon=/home/deck/intellistar-cpp/webroot/images/istarLogo.png
 Terminal=false
 Type=Application
 Categories=AudioVideo;Video;Network;
 StartupNotify=true
-Path=/home/deck/app
+Path=/home/deck/intellistar-cpp
 

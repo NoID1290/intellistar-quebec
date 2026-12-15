@@ -107,12 +107,12 @@
     const activeAlertBanner = document.getElementById('active-alert-banner');
     const alertBannerText = document.getElementById('alert-banner-text');
 
-    const obs = data.obs || {};
-    const phase = obs.phase || (obs.processAlive ? 'running' : 'stopped');
+    const engine = data.cpp || data.obs || {};
+    const phase = engine.phase || (engine.processAlive ? 'running' : 'stopped');
 
     if (badge && badgeText) {
-      badge.className = 'status-badge ' + (phase === 'running' ? 'running' : (phase === 'starting' ? 'starting' : (obs.error ? 'error' : 'stopped')));
-      badgeText.textContent = 'OBS: ' + phase.toUpperCase() + (obs.output ? ` (${obs.output.toUpperCase()})` : '');
+      badge.className = 'status-badge ' + (phase === 'running' ? 'running' : (phase === 'starting' ? 'starting' : (engine.error ? 'error' : 'stopped')));
+      badgeText.textContent = 'C++: ' + phase.toUpperCase() + (engine.output ? ` (${engine.output.toUpperCase()})` : '');
     }
 
     const appBadge = document.getElementById('header-app-badge');
@@ -174,7 +174,7 @@
 
     // Active streaming channel highlights
     const isLive = phase === 'running';
-    const activeOutput = (obs.output || '').toLowerCase();
+    const activeOutput = (engine.output || '').toLowerCase();
     document.getElementById('btn-start-hls')?.classList.toggle('channel-live-active', isLive && (activeOutput === 'hls' || activeOutput === 'dual'));
     document.getElementById('btn-start-youtube')?.classList.toggle('channel-live-active', isLive && (activeOutput === 'youtube' || activeOutput === 'dual'));
     document.getElementById('btn-start-dual')?.classList.toggle('channel-live-active', isLive && activeOutput === 'dual');
@@ -632,11 +632,11 @@
 
   // Setup DOM Event Listeners
   function init() {
-    // Quick Controls
-    document.getElementById('btn-start-hls')?.addEventListener('click', () => apiAction('start-obs', { output: 'hls' }));
-    document.getElementById('btn-start-ndi')?.addEventListener('click', () => apiAction('start-obs', { output: 'ndi' }));
-    document.getElementById('btn-start-youtube')?.addEventListener('click', () => apiAction('start-obs', { output: 'youtube' }));
-    document.getElementById('btn-start-dual')?.addEventListener('click', () => apiAction('start-obs', { output: 'dual' }));
+    // Quick Controls (Native C++ OpenGL Engine only)
+    document.getElementById('btn-start-hls')?.addEventListener('click', () => apiAction('start-cpp', { output: 'hls' }));
+    document.getElementById('btn-start-ndi')?.addEventListener('click', () => apiAction('start-cpp', { output: 'ndi' }));
+    document.getElementById('btn-start-youtube')?.addEventListener('click', () => apiAction('start-cpp', { output: 'youtube' }));
+    document.getElementById('btn-start-dual')?.addEventListener('click', () => apiAction('start-cpp', { output: 'dual' }));
     document.getElementById('btn-start-app')?.addEventListener('click', () => apiAction('start-app'));
     document.getElementById('btn-stop-app')?.addEventListener('click', () => apiAction('stop-app'));
     document.getElementById('btn-restart-app')?.addEventListener('click', () => apiAction('restart-app'));
@@ -649,7 +649,7 @@
     });
     document.getElementById('btn-confirm-stop')?.addEventListener('click', () => {
       if (stopModal) stopModal.close();
-      apiAction('stop-obs');
+      apiAction('stop-cpp');
     });
     document.getElementById('btn-cancel-stop')?.addEventListener('click', () => {
       touchFeedback();
@@ -809,8 +809,8 @@
       apiAction('open-editor');
     });
     document.getElementById('btn-tool-vlc')?.addEventListener('click', () => apiAction('open-vlc'));
-    document.getElementById('btn-tool-check')?.addEventListener('click', () => apiAction('check-setup', { output: 'hls' }));
-    document.getElementById('btn-tool-setup')?.addEventListener('click', () => apiAction('setup-hls'));
+    document.getElementById('btn-tool-check')?.addEventListener('click', () => apiAction('check-cpp', { output: 'hls' }));
+    document.getElementById('btn-tool-setup')?.addEventListener('click', () => apiAction('build-cpp'));
     document.getElementById('btn-tool-scripts')?.addEventListener('click', openScriptsModal);
     document.getElementById('btn-close-scripts')?.addEventListener('click', () => {
       touchFeedback();

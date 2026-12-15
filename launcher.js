@@ -6,7 +6,8 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const readline = require('node:readline/promises');
-const { obsOptions, resolveDesktopEnvironment, stopChild } = require('./stream-obs');
+const { stopChild } = require('./stream-obs');
+const { cppOptions, resolveCppDesktopEnv } = require('./stream-cpp');
 const { controlRequest } = require('./obs-control');
 const { getSystemStats, formatStatsText } = require('./system-stats');
 const {
@@ -41,23 +42,23 @@ function syncYouTubeProfile(key = YOUTUBE_STREAM_KEY) {
 syncYouTubeProfile(YOUTUBE_STREAM_KEY);
 
 const commands = [
-  ['1', 'Start OBS - HLS (VLC / browser)', 'hls'],
-  ['2', 'Start OBS - NDI', 'ndi'],
-  ['3', 'Start OBS - YouTube (RTMP)', 'youtube'],
-  ['4', 'Start OBS - Dual (YouTube RTMP + HLS)', 'dual'],
-  ['5', 'Stop OBS broadcast', 'stop'],
+  ['1', 'Start C++ OpenGL - HLS (VLC / browser)', 'hls'],
+  ['2', 'Start C++ OpenGL - NDI', 'ndi'],
+  ['3', 'Start C++ OpenGL - YouTube (RTMP)', 'youtube'],
+  ['4', 'Start C++ OpenGL - Dual (YouTube RTMP + HLS)', 'dual'],
+  ['5', 'Stop C++ broadcast', 'stop'],
   ['6', 'Broadcast status', 'status'],
   ['7', 'Start forecast', 'forecast-start'],
   ['8', 'Stop forecast / color bars', 'forecast-stop'],
   ['9', 'Forecast status', 'forecast-status'],
   ['10', 'Send message', 'message'],
   ['11', 'Alert controls', 'alert'],
-  ['12', 'Refresh forecast page', 'refresh'],
+  ['12', 'Refresh config & weather', 'refresh'],
   ['13', 'Open editor', 'editor'],
   ['14', 'Open HLS in VLC', 'vlc'],
-  ['15', 'Create OBS HLS profile (once)', 'setup'],
-  ['16', 'Create OBS YouTube profile (once)', 'setup-youtube'],
-  ['17', 'Check OBS setup', 'check'],
+  ['15', 'Rebuild native C++ engine', 'setup'],
+  ['16', 'Verify YouTube stream key', 'setup-youtube'],
+  ['17', 'Check C++ engine preflight', 'check'],
   ['18', 'Show latest broadcast log', 'logs'],
   ['19', 'All other project commands', 'other'],
   ['20', 'Launch Touch Screen UI launcher', 'ui'],
@@ -68,7 +69,7 @@ const commands = [
 ];
 
 function logPath(env = process.env) {
-  return path.join(env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), '.local', 'state'), 'intellistar', 'obs.log');
+  return path.join(env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), '.local', 'state'), 'intellistar', 'cpp-broadcast.log');
 }
 
 function run(command, args, env = process.env, output = 'inherit') {
@@ -81,30 +82,36 @@ function run(command, args, env = process.env, output = 'inherit') {
 
 async function startBackground(output, env = process.env, dependencies = {}) {
   const streamKey = env.YOUTUBE_STREAM_KEY || YOUTUBE_STREAM_KEY;
-  if (output === 'youtube') {
-    syncYouTubeProfile(streamKey);
-  }
-  const selected = resolveDesktopEnvironment({ ...env, OBS_OUTPUT: output, YOUTUBE_STREAM_KEY: streamKey });
-  const options = obsOptions(selected);
+  const selected = resolveCppDesktopEnv({
+    ...env,
+    CPP_OUTPUT: output,
+    OBS_OUTPUT: output,
+    YOUTUBE_STREAM_KEY: streamKey,
+  });
+  const options = cppOptions(selected, __dirname);
   const request = dependencies.request || controlRequest;
-  if (await request(options.socketPath, 'status', __dirname)) throw new Error('A broadcast is already running. Stop it before switching output.');
+  if (await request(options.socketPath, 'status', __dirname)) {
+    throw new Error('A C++ broadcast is already running. Stop it before switching output.');
+  }
   const file = logPath(env);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const descriptor = fs.openSync(file, 'a', 0o600);
-  fs.writeSync(descriptor, `\n--- ${new Date().toISOString()} OBS ${output} ---\n`);
+  fs.writeSync(descriptor, `\n--- ${new Date().toISOString()} C++ OpenGL Broadcast (${output}) ---\n`);
   let child;
   try {
-    child = (dependencies.spawn || spawn)(process.execPath, [path.join(__dirname, 'start-obs.js'), 'start', output], {
-      cwd: __dirname, env: selected, detached: true, stdio: ['ignore', descriptor, descriptor],
-    });
+    child = (dependencies.spawn || spawn)(
+      process.execPath,
+      [path.join(__dirname, 'start-cpp-broadcast.js'), 'start', output],
+      { cwd: __dirname, env: selected, detached: true, stdio: ['ignore', descriptor, descriptor] }
+    );
   } finally { fs.closeSync(descriptor); }
   let failure = null;
   child.once('error', error => { failure = error; });
-  const deadline = Date.now() + 65000;
+  const deadline = Date.now() + 35000;
   try {
     while (Date.now() < deadline) {
       if (failure) throw failure;
-      if (child.exitCode !== null || child.signalCode) throw new Error(`OBS startup failed. See ${file}.`);
+      if (child.exitCode !== null || child.signalCode) throw new Error(`C++ broadcast startup failed. See ${file}.`);
       const status = await request(options.socketPath, 'status', __dirname);
       if (status?.phase === 'running') {
         child.unref();
@@ -113,9 +120,9 @@ async function startBackground(output, env = process.env, dependencies = {}) {
       if (status?.error) throw new Error(status.error);
       await new Promise(resolve => setTimeout(resolve, 250));
     }
-    throw new Error(`OBS startup timed out. See ${file}.`);
+    throw new Error(`C++ broadcast startup timed out. See ${file}.`);
   } catch (error) {
-    await stopChild(child, { timeout: 12000 });
+    await stopChild(child, { timeout: 6000 });
     throw error;
   }
 }
@@ -207,15 +214,15 @@ async function main() {
       try {
         if (action === 'exit') break;
         if (['ndi', 'hls', 'youtube', 'dual'].includes(action)) {
-          console.log(`Starting OBS ${action.toUpperCase()} in background...`);
+          console.log(`Starting Native C++ OpenGL ${action.toUpperCase()} broadcast in background...`);
           const result = await startBackground(action);
           console.log(`Running. Log: ${result.log}`);
           if (action === 'hls') console.log(result.status.hls?.url);
           else if (action === 'youtube') console.log('YouTube RTMP: Streaming live to rtmp://a.rtmp.youtube.com/live2');
           else if (action === 'dual') console.log(`Dual output: YouTube RTMP (rtmp://a.rtmp.youtube.com/live2) + HLS (${result.status.hls?.url})`);
-          else console.log('NDI: confirm output on your receiver.');
+          else console.log(`NDI: "${result.status.ndi?.name || 'IntelliSTAR'}" live on network.`);
           console.log('Use Start forecast when ready. Closing this menu or SSH will not stop the broadcast.');
-        } else if (['stop', 'status'].includes(action)) await node(['start-obs.js', action]);
+        } else if (['stop', 'status'].includes(action)) await node(['start-cpp-broadcast.js', action]);
         else if (action?.startsWith('forecast-')) await node(['forecast.js', action.slice('forecast-'.length)]);
         else if (action === 'message') {
           const message = await ask('Message (blank cancels): ');
@@ -225,20 +232,20 @@ async function main() {
           if (alert) await node(['alert.js', alert]);
         } else if (action === 'refresh') await node(['refresh.js']);
         else if (action === 'editor') {
-          const url = `http://127.0.0.1:${obsOptions().port}/editor.html`;
+          const url = `http://127.0.0.1:${cppOptions().port}/editor.html`;
           console.log(`Editor: ${url} (for a remote browser, replace 127.0.0.1 with the Deck address).`);
-          await run('xdg-open', [url], resolveDesktopEnvironment());
+          await run('xdg-open', [url], resolveCppDesktopEnv());
         } else if (action === 'vlc') {
-          const active = await controlRequest(obsOptions().socketPath, 'status', __dirname);
+          const active = await controlRequest(cppOptions().socketPath, 'status', __dirname);
           if (!active?.hls?.url) throw new Error('Start an HLS broadcast first. NDI is not directly playable in VLC.');
-          await run(process.execPath, ['vlc.js', active.hls.url], resolveDesktopEnvironment());
+          await run(process.execPath, ['vlc.js', active.hls.url], resolveCppDesktopEnv());
         }
-        else if (action === 'setup') await node(['start-obs.js', 'setup-hls']);
-        else if (action === 'setup-youtube') await node(['start-obs.js', 'setup-youtube']);
+        else if (action === 'setup') await run('bash', [path.join(__dirname, 'native', 'build.sh')]);
+        else if (action === 'setup-youtube') await node(['start-cpp-broadcast.js', 'check', 'youtube']);
         else if (action === 'check') {
-          const output = (await ask('Output: hls, ndi or youtube [hls]: ')).trim() || 'hls';
-          if (!['ndi', 'hls', 'youtube'].includes(output)) throw new Error('Choose hls, ndi or youtube.');
-          await node(['start-obs.js', 'check', output]);
+          const output = (await ask('Output: hls, ndi, youtube or dual [hls]: ')).trim() || 'hls';
+          if (!['ndi', 'hls', 'youtube', 'dual'].includes(output)) throw new Error('Choose hls, ndi, youtube or dual.');
+          await node(['start-cpp-broadcast.js', 'check', output]);
         } else if (action === 'logs') console.log(tailLog(logPath()));
         else if (action === 'pc-stats') console.log(formatStatsText());
         else if (action === 'encoding') {

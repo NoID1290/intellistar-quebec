@@ -9,7 +9,8 @@ const { spawn, execSync } = require('node:child_process');
 const express = require('express');
 const compression = require('compression');
 
-const { obsOptions, resolveDesktopEnvironment, probeApp } = require('./stream-obs');
+const { probeApp } = require('./stream-obs');
+const { cppOptions, resolveCppDesktopEnv } = require('./stream-cpp');
 const { controlRequest } = require('./obs-control');
 const { startBackground, logPath, tailLog, getEncodingPreset, setEncodingPreset, formatEncodingText } = require('./launcher');
 const { getSystemStats } = require('./system-stats');
@@ -203,7 +204,7 @@ async function stopAppProcess(targetPort = obsPort) {
   // 5. Confirm app has shut down
   const alive = await probeApp(targetPort);
   if (!alive) {
-    return { success: true, message: 'IntelliSTAR app server stopped. OBS encoder continues broadcasting.' };
+    return { success: true, message: 'IntelliSTAR core API server stopped. C++ broadcast continues in standby.' };
   }
   return { success: false, message: 'Could not stop IntelliSTAR app server.' };
 }
@@ -327,10 +328,10 @@ function createLauncherRouter(targetObsPort = obsPort) {
   // Comprehensive Status
   router.get('/status', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const options = obsOptions();
-    let obs = null;
+    const options = cppOptions(process.env, __dirname);
+    let broadcast = null;
     try {
-      obs = await controlRequest(options.socketPath, 'status', __dirname);
+      broadcast = await controlRequest(options.socketPath, 'status', __dirname);
     } catch (e) {}
 
     let isAppAlive = false;
@@ -346,10 +347,13 @@ function createLauncherRouter(targetObsPort = obsPort) {
     ]);
 
     const interpolation = getSavedInterpolation(__dirname);
+    const engineStatus = broadcast || { engine: 'cpp', renderer: 'intellistar-gl (C++ SDL2/OpenGL)', phase: 'stopped', error: null, processAlive: false };
 
     res.json({
-      obs: obs || { phase: 'stopped', error: null, processAlive: false },
-      app: { health: isAppAlive ? 'ready' : 'unavailable', port: targetObsPort },
+      engine: 'cpp',
+      cpp: engineStatus,
+      obs: engineStatus,
+      app: { health: isAppAlive ? 'ready' : (engineStatus.app?.standby ? 'standby' : 'unavailable'), port: targetObsPort },
       forecast: forecast || { state: 'idle' },
       alert: alert || { action: 'none' },
       activeAlerts: activeAlerts || { alerts: [], rules: [] },
@@ -366,7 +370,7 @@ function createLauncherRouter(targetObsPort = obsPort) {
   // Action Dispatcher
   router.post('/action', async (req, res) => {
     const { action, output, text, type, duration, script, resolution, fps, enabled } = req.body || {};
-    const options = obsOptions();
+    const options = cppOptions(process.env, __dirname);
 
     try {
       switch (action) {
@@ -401,9 +405,9 @@ function createLauncherRouter(targetObsPort = obsPort) {
           try {
             execSync("pkill -f 'launcher\\.html' || true");
           } catch (e) {}
-          res.json({ success: true, message: 'IntelliSTAR instance is closing completely...' });
+          res.json({ success: true, message: 'IntelliSTAR C++ instance is closing completely...' });
           setTimeout(() => {
-            console.log('Shutting down IntelliSTAR Touch UI instance completely...');
+            console.log('Shutting down IntelliSTAR C++ Touch UI instance completely...');
             if (process.env.NODE_ENV !== 'test') {
               process.exit(0);
             }
@@ -433,22 +437,30 @@ function createLauncherRouter(targetObsPort = obsPort) {
           });
         }
 
+        case 'start-cpp':
         case 'start-obs': {
           const selectedOutput = ['ndi', 'youtube', 'dual'].includes(output) ? output : 'hls';
-          const result = await startBackground(selectedOutput, { ...process.env, OBS_NO_APP: '1' });
+          const result = await startBackground(selectedOutput, { ...process.env, CPP_NO_APP: '1', OBS_NO_APP: '1' });
           return res.json({
             success: true,
-            message: `OBS ${selectedOutput.toUpperCase()} started in background.`,
+            message: `Native C++ OpenGL (${selectedOutput.toUpperCase()}) broadcast started.`,
             status: result.status,
           });
         }
 
+        case 'stop-cpp':
         case 'stop-obs': {
           const response = await controlRequest(options.socketPath, 'stop', __dirname);
           if (!response) {
-            return res.json({ success: true, message: 'Broadcast was not running.' });
+            return res.json({ success: true, message: 'C++ broadcast was not running.' });
           }
-          return res.json({ success: true, message: 'Broadcast stop signal sent.' });
+          const deadline = Date.now() + 8000;
+          while (Date.now() < deadline) {
+            const stillRunning = await controlRequest(options.socketPath, 'status', __dirname).catch(() => null);
+            if (!stillRunning) break;
+            await new Promise(r => setTimeout(r, 150));
+          }
+          return res.json({ success: true, message: 'Native C++ broadcast stopped cleanly.' });
         }
 
         case 'start-app':
@@ -481,7 +493,7 @@ function createLauncherRouter(targetObsPort = obsPort) {
 
         case 'refresh': {
           const resp = await fetchLocal('/api/refresh?trigger=1');
-          return res.json({ success: true, message: resp?.message || 'Frontend JavaScript hot-reloaded.' });
+          return res.json({ success: true, message: resp?.message || 'C++ config & weather hot-reloaded.' });
         }
 
         case 'alert': {
@@ -516,7 +528,7 @@ function createLauncherRouter(targetObsPort = obsPort) {
 
         case 'open-editor': {
           const url = `http://127.0.0.1:${targetObsPort}/editor.html`;
-          const desktop = resolveDesktopEnvironment();
+          const desktop = resolveCppDesktopEnv();
           spawn('xdg-open', [url], { env: desktop, detached: true, stdio: 'ignore' }).unref();
           return res.json({ success: true, message: 'Studio editor opened.' });
         }
@@ -524,9 +536,9 @@ function createLauncherRouter(targetObsPort = obsPort) {
         case 'open-vlc': {
           const active = await controlRequest(options.socketPath, 'status', __dirname);
           if (!active?.hls?.url) {
-            throw new Error('Start an HLS broadcast first. NDI is not directly playable in VLC.');
+            throw new Error('Start a C++ HLS broadcast first. NDI is not directly playable in VLC.');
           }
-          const desktop = resolveDesktopEnvironment();
+          const desktop = resolveCppDesktopEnv();
           spawn(process.execPath, [path.join(__dirname, 'vlc.js'), active.hls.url], {
             env: desktop,
             detached: true,
@@ -535,20 +547,30 @@ function createLauncherRouter(targetObsPort = obsPort) {
           return res.json({ success: true, message: 'VLC Player launched.' });
         }
 
+        case 'build-cpp':
         case 'setup-hls': {
-          await runNodeScript([path.join(__dirname, 'start-obs.js'), 'setup-hls']);
-          return res.json({ success: true, message: 'HLS profile created successfully.' });
+          await new Promise((resolve, reject) => {
+            const child = spawn('bash', [path.join(__dirname, 'native', 'build.sh')], { cwd: __dirname, env: process.env, stdio: 'pipe' });
+            let out = '';
+            let err = '';
+            child.stdout.on('data', d => { out += d; });
+            child.stderr.on('data', d => { err += d; });
+            child.once('error', reject);
+            child.once('exit', code => code === 0 ? resolve() : reject(new Error(err.trim() || out.trim() || `C++ build failed (${code})`)));
+          });
+          return res.json({ success: true, message: 'Native C++ OpenGL engine rebuilt successfully.' });
         }
 
         case 'setup-youtube': {
-          await runNodeScript([path.join(__dirname, 'start-obs.js'), 'setup-youtube']);
-          return res.json({ success: true, message: 'YouTube profile created successfully.' });
+          const { stdout } = await runNodeScript([path.join(__dirname, 'start-cpp-broadcast.js'), 'check', 'youtube']);
+          return res.json({ success: true, message: stdout.trim() || 'C++ YouTube RTMP preflight passed.' });
         }
 
+        case 'check-cpp':
         case 'check-setup': {
-          const checkOutput = ['ndi', 'youtube'].includes(output) ? output : 'hls';
-          const { stdout } = await runNodeScript([path.join(__dirname, 'start-obs.js'), 'check', checkOutput]);
-          return res.json({ success: true, message: stdout.trim() || 'OBS setup check passed.' });
+          const checkOutput = ['ndi', 'youtube', 'dual'].includes(output) ? output : 'hls';
+          const { stdout } = await runNodeScript([path.join(__dirname, 'start-cpp-broadcast.js'), 'check', checkOutput]);
+          return res.json({ success: true, message: stdout.trim() || 'Native C++ engine preflight passed.' });
         }
 
         case 'run-script': {
@@ -599,37 +621,51 @@ function createLauncherRouter(targetObsPort = obsPort) {
     }
   });
 
-  // Dedicated Remote OBS Endpoints
-  router.all('/obs/start', async (req, res) => {
-    const output = req.query.output || req.body?.output || 'youtube';
+  // Dedicated Remote C++ Broadcast Endpoints (with /obs/* compatibility aliases)
+  const handleStartBroadcast = async (req, res) => {
+    const output = req.query.output || req.body?.output || 'ndi';
     const selectedOutput = ['ndi', 'youtube', 'dual'].includes(output) ? output : 'hls';
     try {
-      const result = await startBackground(selectedOutput, { ...process.env, OBS_NO_APP: '1' });
-      res.json({ success: true, message: `OBS ${selectedOutput.toUpperCase()} started.`, status: result.status });
+      const result = await startBackground(selectedOutput, { ...process.env, CPP_NO_APP: '1', OBS_NO_APP: '1' });
+      res.json({ success: true, message: `Native C++ OpenGL (${selectedOutput.toUpperCase()}) started.`, status: result.status });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
-  });
-
-  router.all('/obs/stop', async (req, res) => {
+  };
+  const handleStopBroadcast = async (req, res) => {
     try {
-      const options = obsOptions();
+      const options = cppOptions(process.env, __dirname);
       const response = await controlRequest(options.socketPath, 'stop', __dirname);
-      res.json({ success: true, message: response ? 'OBS stop signal sent.' : 'OBS was not running.' });
+      if (response) {
+        const deadline = Date.now() + 8000;
+        while (Date.now() < deadline) {
+          const stillRunning = await controlRequest(options.socketPath, 'status', __dirname).catch(() => null);
+          if (!stillRunning) break;
+          await new Promise(r => setTimeout(r, 150));
+        }
+      }
+      res.json({ success: true, message: response ? 'Native C++ broadcast stopped cleanly.' : 'C++ broadcast was not running.' });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
-  });
-
-  router.get('/obs/status', async (req, res) => {
+  };
+  const handleStatusBroadcast = async (req, res) => {
     try {
-      const options = obsOptions();
-      const obs = await controlRequest(options.socketPath, 'status', __dirname);
-      res.json({ obs: obs || { phase: 'stopped', processAlive: false } });
+      const options = cppOptions(process.env, __dirname);
+      const broadcast = await controlRequest(options.socketPath, 'status', __dirname);
+      const status = broadcast || { engine: 'cpp', phase: 'stopped', processAlive: false };
+      res.json({ engine: 'cpp', cpp: status, obs: status });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
-  });
+  };
+
+  router.all('/cpp/start', handleStartBroadcast);
+  router.all('/cpp/stop', handleStopBroadcast);
+  router.get('/cpp/status', handleStatusBroadcast);
+  router.all('/obs/start', handleStartBroadcast);
+  router.all('/obs/stop', handleStopBroadcast);
+  router.get('/obs/status', handleStatusBroadcast);
 
   // Dedicated Remote IntelliSTAR App Endpoints
   router.all('/app/start', async (req, res) => {
@@ -715,11 +751,11 @@ app.use(express.static(path.join(__dirname, 'webroot')));
 // -----------------------------------------------------------------------------
 function launchTouchWindow(targetUrl) {
   try {
-    let env = {};
-    try {
-      env = resolveDesktopEnvironment();
-    } catch (e) {
-      env = { ...process.env };
+    let env = resolveCppDesktopEnv();
+    const uid = process.getuid ? process.getuid() : 1000;
+    env.XDG_RUNTIME_DIR = env.XDG_RUNTIME_DIR || `/run/user/${uid}`;
+    if (!env.DBUS_SESSION_BUS_ADDRESS && fs.existsSync(`${env.XDG_RUNTIME_DIR}/bus`)) {
+      env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${env.XDG_RUNTIME_DIR}/bus`;
     }
 
     if (!env || (!env.DISPLAY && !env.WAYLAND_DISPLAY)) {

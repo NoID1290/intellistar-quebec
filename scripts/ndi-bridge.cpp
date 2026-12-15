@@ -244,15 +244,22 @@ int run_receiver(const std::string& target_source, const std::string& extra_ips,
         consecutive_none = 0;
 
         if (type == NDIlib_frame_type_video) {
-            if (v_frame.p_data) {
-                const size_t row_bytes = static_cast<size_t>(v_frame.xres) * 2;
+            if (v_frame.p_data && v_frame.xres > 0 && v_frame.yres > 0) {
+                int bpp = 2;
+                if (v_frame.FourCC == NDIlib_FourCC_type_RGBA ||
+                    v_frame.FourCC == NDIlib_FourCC_type_RGBX ||
+                    v_frame.FourCC == NDIlib_FourCC_type_BGRA ||
+                    v_frame.FourCC == NDIlib_FourCC_type_BGRX) {
+                    bpp = 4;
+                }
+                const size_t row_bytes = static_cast<size_t>(v_frame.xres) * static_cast<size_t>(bpp);
                 if (static_cast<size_t>(v_frame.line_stride_in_bytes) == row_bytes) {
                     if (!write_all(STDOUT_FILENO, v_frame.p_data, row_bytes * v_frame.yres)) {
                         g_running.store(false);
                         NDIlib_recv_free_video_v2(pNDI_recv, &v_frame);
                         break;
                     }
-                } else {
+                } else if (static_cast<size_t>(v_frame.line_stride_in_bytes) > row_bytes) {
                     const uint8_t* row = v_frame.p_data;
                     bool ok = true;
                     for (int y = 0; y < v_frame.yres && g_running.load(); y++) {
@@ -272,10 +279,11 @@ int run_receiver(const std::string& target_source, const std::string& extra_ips,
             }
             NDIlib_recv_free_video_v2(pNDI_recv, &v_frame);
         } else if (type == NDIlib_frame_type_audio) {
-            if (a_frame.p_data) {
+            if (a_frame.p_data && video_frames > 0) {
+                int ch = a_frame.no_channels > 0 ? a_frame.no_channels : 2;
                 NDIlib_audio_frame_interleaved_16s_t interleaved;
                 interleaved.reference_level = 0;
-                std::vector<int16_t> pcm_buf(a_frame.no_samples * 2);
+                std::vector<int16_t> pcm_buf(static_cast<size_t>(a_frame.no_samples) * ch);
                 interleaved.p_data = pcm_buf.data();
                 NDIlib_util_audio_to_interleaved_16s_v2(&a_frame, &interleaved);
                 if (audio_sock >= 0) {
@@ -350,7 +358,7 @@ int main(int argc, char* argv[]) {
                       << "  --width <int>        Video width (default: 1280)\n"
                       << "  --height <int>       Video height (default: 720)\n"
                       << "  --fps <int>          Video framerate (default: 30)\n"
-                      << "  --pixfmt <str>       Pixel format: uyvy422, bgra, rgba (default: uyvy422)\n"
+                      << "  --pixfmt <str>       Pixel format: uyvy422, bgra, rgba, rgbx (default: uyvy422)\n"
                       << "  --audio-port <int>   UDP port for incoming PCM audio from FFmpeg (default: 18890)\n\n"
                       << "Receiver Mode:\n"
                       << "  --recv, -r           Enable receiver mode\n"
@@ -397,6 +405,9 @@ int main(int argc, char* argv[]) {
         bytes_per_pixel = 4;
     } else if (pixfmt == "rgba") {
         fourcc = NDIlib_FourCC_type_RGBA;
+        bytes_per_pixel = 4;
+    } else if (pixfmt == "rgbx") {
+        fourcc = NDIlib_FourCC_type_RGBX;
         bytes_per_pixel = 4;
     }
 

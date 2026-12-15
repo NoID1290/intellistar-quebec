@@ -27,16 +27,17 @@ test('launcher starts detached with private logs and leaves a ready backend aliv
     request: async () => ++requests === 1 ? null : { phase: 'running', output: 'hls' },
     spawn: (command, args, options) => {
       assert.equal(command, process.execPath);
+      assert.match(args[0], /start-cpp-broadcast\.js$/);
       assert.equal(args.at(-1), 'hls');
       assert.equal(options.detached, true);
       assert.equal(options.stdio[0], 'ignore');
-      assert.equal(options.env.OBS_OUTPUT, 'hls');
+      assert.equal(options.env.CPP_OUTPUT, 'hls');
       return child;
     },
   });
   assert.equal(unref, true);
   assert.equal(result.log, logPath(env));
-  assert.match(tailLog(result.log), /OBS hls/);
+  assert.match(tailLog(result.log), /C\+\+ OpenGL Broadcast \(hls\)/);
   assert.equal(fs.statSync(result.log).mode & 0o777, 0o600);
 });
 
@@ -177,14 +178,15 @@ test('launcher exports YouTube stream key and supports youtube background startu
     request: async () => ++requests === 1 ? null : { phase: 'running', output: 'youtube' },
     spawn: (command, args, options) => {
       assert.equal(command, process.execPath);
+      assert.match(args[0], /start-cpp-broadcast\.js$/);
       assert.equal(args.at(-1), 'youtube');
       assert.equal(options.detached, true);
-      assert.equal(options.env.OBS_OUTPUT, 'youtube');
+      assert.equal(options.env.CPP_OUTPUT, 'youtube');
       assert.equal(options.env.YOUTUBE_STREAM_KEY, YOUTUBE_STREAM_KEY);
       return child;
     },
   });
   assert.equal(unref, true);
   assert.equal(result.log, logPath(env));
-  assert.match(tailLog(result.log), /OBS youtube/);
+  assert.match(tailLog(result.log), /C\+\+ OpenGL Broadcast \(youtube\)/);
 });

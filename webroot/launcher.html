@@ -22,17 +22,17 @@
         <div class="brand-main-row">
           <h1>IntelliSTAR</h1>
           <span class="brand-tag">MASTER CONTROL</span>
-          <span class="brand-subtag">PRO 2026</span>
+          <span class="brand-subtag">C++ OPENGL</span>
         </div>
-        <span class="brand-sub">Canadian & Québec Broadcast Edition · Steam Deck Station</span>
+        <span class="brand-sub">Native C++20 SDL2/OpenGL Broadcast Edition · Steam Deck Station</span>
       </div>
     </div>
 
     <!-- Live LED Status Rack & Quick Actions -->
     <div class="header-status-group">
-      <div id="header-status-badge" class="status-badge stopped" title="OBS Video Streaming Encoder Status">
+      <div id="header-status-badge" class="status-badge stopped" title="Native C++ OpenGL Broadcast Engine Status">
         <span class="status-dot"></span>
-        <span id="status-text">OBS: CONNECTING...</span>
+        <span id="status-text">C++: CONNECTING...</span>
       </div>
       <div id="header-app-badge" class="status-badge stopped" title="IntelliSTAR Weather Core Web Server">
         <span class="status-dot"></span>
@@ -91,55 +91,55 @@
           </div>
         </div>
 
-        <!-- Block 1: Live Stream Transmission (OBS Encoder Channels) -->
+        <!-- Block 1: Live Stream Transmission (Native C++ OpenGL Engine) -->
         <div class="deck-block transmission-block">
           <div class="deck-block-header">
             <div class="block-title">
               <span class="block-icon">📡</span>
-              <span>Stream Transmission (OBS Encoder)</span>
+              <span>Stream Transmission (Native C++ OpenGL)</span>
             </div>
-            <span class="block-hint">Independent video output streaming · Runs even when engine is in standby</span>
+            <span class="block-hint">Zero OBS · Zero Chromium · Hardware AMD Radeon OpenGL + VAAPI / NDI</span>
           </div>
 
           <div class="stream-channels-grid quick-control-grid">
             <!-- HLS Output -->
-            <button id="btn-start-hls" class="channel-card-btn channel-hls" title="Start OBS Local HLS Live Stream">
+            <button id="btn-start-hls" class="channel-card-btn channel-hls" title="Start Native C++ OpenGL Local HLS Live Stream (VAAPI)">
               <div class="channel-card-header">
-                <span class="channel-chip chip-hls">LOCAL HLS</span>
+                <span class="channel-chip chip-hls">C++ HLS</span>
                 <span class="channel-arrow">▶</span>
               </div>
               <div class="channel-main-title">Start HLS Stream</div>
-              <div class="channel-description">Local IPTV · VLC Player · Web Browser</div>
+              <div class="channel-description">C++ OpenGL → VAAPI · VLC &amp; IPTV</div>
             </button>
 
             <!-- YouTube Output -->
-            <button id="btn-start-youtube" class="channel-card-btn channel-youtube" title="Start OBS Streaming Live to YouTube via RTMP">
+            <button id="btn-start-youtube" class="channel-card-btn channel-youtube" title="Start Native C++ OpenGL Streaming Live to YouTube via RTMP">
               <div class="channel-card-header">
-                <span class="channel-chip chip-youtube">YOUTUBE LIVE</span>
+                <span class="channel-chip chip-youtube">C++ YOUTUBE</span>
                 <span class="channel-arrow">🔴</span>
               </div>
               <div class="channel-main-title">Start YouTube Live</div>
-              <div class="channel-description">Direct RTMP Ingest (1080p / 4K)</div>
+              <div class="channel-description">C++ OpenGL → VAAPI RTMP Ingest</div>
             </button>
 
             <!-- Dual Output -->
-            <button id="btn-start-dual" class="channel-card-btn channel-dual" title="Stream simultaneously to YouTube RTMP and Local HLS with 1 encoding pass">
+            <button id="btn-start-dual" class="channel-card-btn channel-dual" title="Stream simultaneously from C++ OpenGL to YouTube RTMP and Local HLS in 1 VAAPI pass">
               <div class="channel-card-header">
-                <span class="channel-chip chip-dual">DUAL STREAM</span>
+                <span class="channel-chip chip-dual">C++ DUAL</span>
                 <span class="channel-arrow">📡</span>
               </div>
               <div class="channel-main-title">Start Dual (YT + HLS)</div>
-              <div class="channel-description">Simultaneous YouTube RTMP & Local IPTV</div>
+              <div class="channel-description">1-Pass VAAPI YouTube RTMP &amp; Local IPTV</div>
             </button>
 
             <!-- NDI Output -->
-            <button id="btn-start-ndi" class="channel-card-btn channel-ndi" title="Start OBS NDI Video Output for Network Production">
+            <button id="btn-start-ndi" class="channel-card-btn channel-ndi" title="Start Native C++ OpenGL Direct NDI Bridge Output">
               <div class="channel-card-header">
-                <span class="channel-chip chip-ndi">NDI STUDIO</span>
+                <span class="channel-chip chip-ndi">C++ NDI</span>
                 <span class="channel-arrow">⚡</span>
               </div>
-              <div class="channel-main-title">Start OBS (NDI)</div>
-              <div class="channel-description">Studio IP Video Network Delivery</div>
+              <div class="channel-main-title">Start C++ (NDI)</div>
+              <div class="channel-description">Direct OpenGL → NDI Studio Bridge</div>
             </button>
           </div>
 
@@ -216,11 +216,11 @@
                     <span class="btn-sub-text">Hold SMPTE Color Bars</span>
                   </div>
                 </button>
-                <button id="btn-refresh" class="touch-btn btn-playout-reload" title="Hot reload frontend JS modules without restarting">
+                <button id="btn-refresh" class="touch-btn btn-playout-reload" title="Hot reload config & refresh weather data on C++ engine">
                   <span class="btn-icon">🔄</span>
                   <div class="btn-label-group">
-                    <span class="btn-main-text">Hot-Reload JS</span>
-                    <span class="btn-sub-text">Live Script Refresh</span>
+                    <span class="btn-main-text">Hot-Reload C++</span>
+                    <span class="btn-sub-text">Live Config &amp; Weather</span>
                   </div>
                 </button>
               </div>
@@ -535,19 +535,19 @@
             </div>
           </button>
 
-          <button id="btn-tool-check" class="tool-btn" title="Verify OBS profile, scene, and browser source settings">
+          <button id="btn-tool-check" class="tool-btn" title="Verify native C++ binary, VAAPI GPU, FFmpeg, and NDI bridge">
             <span class="tool-icon">🔍</span>
             <div class="tool-texts">
-              <span class="tool-name">Check OBS</span>
-              <span class="tool-sub">Verify Configurations</span>
+              <span class="tool-name">Check C++ Engine</span>
+              <span class="tool-sub">Verify GL / VAAPI / NDI</span>
             </div>
           </button>
 
-          <button id="btn-tool-setup" class="tool-btn" title="Create or re-create OBS HLS broadcast profile">
+          <button id="btn-tool-setup" class="tool-btn" title="Compile/rebuild the native C++ intellistar-gl renderer">
             <span class="tool-icon">⚙️</span>
             <div class="tool-texts">
-              <span class="tool-name">Setup Profile</span>
-              <span class="tool-sub">Generate OBS Profile</span>
+              <span class="tool-name">Rebuild C++</span>
+              <span class="tool-sub">Compile intellistar-gl</span>
             </div>
           </button>
 
@@ -586,7 +586,7 @@
       <span style="color: var(--rose);">⏹</span> Stop Active Broadcast?
     </div>
     <div class="modal-body">
-      Are you sure you want to stop the active OBS broadcast?
+      Are you sure you want to stop the active Native C++ OpenGL broadcast?
       <br><br>
       This will terminate live video transmission across all streaming outputs.
     </div>

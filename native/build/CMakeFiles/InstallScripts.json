@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/deck/intellistar-cpp/native/build/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

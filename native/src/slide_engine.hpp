@@ -1,0 +1,123 @@
+#pragma once
+// Complete IntelliSTAR Broadcast Slide Engine + Lower Display Line (LDL) + Standby Screens
+// Exact 1620x1080 logical geometry, 2026 Sapphire Glass + Classic 2007-2010 support.
+
+#include "assets.hpp"
+#include "audio_engine.hpp"
+#include "config.hpp"
+#include "gl_renderer.hpp"
+#include "radar_engine.hpp"
+#include "text_renderer.hpp"
+#include "weather_service.hpp"
+
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <vector>
+
+enum class BroadcastMode {
+    BootColorBars,   // SMPTE colorbar + 1000 Hz test tone (IPTV standby / startup)
+    Running,         // Active forecast slides + LDL
+    OfflineStandby   // Full-screen black offline reconnect card
+};
+
+class SlideEngine {
+public:
+    SlideEngine(AppConfig& cfg, WeatherService& weather, RadarEngine& radar, AudioEngine& audio);
+
+    void init(bool startInStandbyColorBars);
+    void update(float dtSec);
+    void render(GLRenderer& r, TextRenderer& tr, AssetManager& assets);
+
+    // Control actions (from keyboard or remote /api/* commands)
+    void startForecast();
+    void stopForecast();
+    void setOfflineStandby(bool offline);
+    void nextSlide();
+    void prevSlide();
+    void jumpToSlideFunction(const std::string& fnName);
+    void showCustomMessage(const std::string& text);
+    void clearCustomMessage();
+    void notifyAlertsChanged();
+
+    std::string currentSlideName() const;
+    BroadcastMode mode() const { return mode_; }
+
+private:
+    struct ActiveSlide {
+        std::string fn;
+        int pageIdx = 0;
+        int totalPages = 1;
+        float elapsedSec = 0.0f;
+        float durationSec = 8.0f;
+    };
+
+    void rebuildPlaylist();
+    void enterSlide(size_t playlistIdx, int pageIdx = 0);
+    void advanceSlideOrPage();
+
+    // Slide renderers (all in 1620x1080 logical space)
+    void renderBackground(GLRenderer& r, AssetManager& assets, bool bulletinBg);
+    void renderHeader(GLRenderer& r, TextRenderer& tr, const std::string& title, float alpha);
+    void renderBox(GLRenderer& r, AssetManager& assets, const std::string& boxPng,
+                   float x, float y, float w, float h, float alpha, bool severe = false);
+
+    void renderCurrentConditions(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap, float alpha);
+    void renderNearbyCities(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap, float alpha);
+    void renderCityGrid6(GLRenderer& r, TextRenderer& tr, AssetManager& assets,
+                         const std::string& header, const std::vector<CityObsSummary>& list, float alpha);
+    void renderLocalForecast(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap, float alpha);
+    void renderWeekAhead(GLRenderer& r, TextRenderer& tr, AssetManager& assets,
+                         const std::string& cityName, const std::vector<WeekDayItem>& days, float alpha);
+    void renderDaypartForecast(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap, float alpha);
+    void renderAirQuality(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap, float alpha);
+    void renderAlmanac(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap, float alpha);
+    void renderOutdoorActivity(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap, float alpha);
+    void renderStaticMap(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap, bool isForecast, float alpha);
+    void renderRadarHudSlide(GLRenderer& r, TextRenderer& tr, AssetManager& assets, RadarLayerType layer, float alpha);
+    void renderBulletin(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap, float alpha);
+    void renderBulletinMap(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap, float alpha);
+    void renderEnvironmentCanada(GLRenderer& r, TextRenderer& tr, AssetManager& assets, float alpha);
+
+    // Lower Display Line (LDL) + Standby screens
+    void renderLDL(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap);
+    void renderBlueLDL(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap);
+    void renderAlertCrawlLDL(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap);
+    void renderColorBars(GLRenderer& r, TextRenderer& tr);
+    void renderOfflineStandby(GLRenderer& r, TextRenderer& tr);
+
+    // Helper: parse indexed radar slide ("localDoppler5" -> idx=4)
+    static bool parseIndexedSlide(const std::string& fn, const std::string& prefix, int& outIdx);
+
+    AppConfig& cfg_;
+    WeatherService& weather_;
+    RadarEngine& radar_;
+    AudioEngine& audio_;
+
+    BroadcastMode mode_ = BroadcastMode::Running;
+    BroadcastMode modeBeforeOffline_ = BroadcastMode::Running;
+    float totalTimeSec_ = 0.0f;
+    float bootElapsedSec_ = 0.0f;
+    bool autoStartAfterBoot_ = true;
+
+    std::vector<SlideOrderItem> playlist_;
+    size_t playlistIdx_ = 0;
+    ActiveSlide curSlide_;
+
+    // LDL state
+    float ldlCityTimerSec_ = 0.0f;
+    size_t ldlCityIdx_ = 0;
+    bool ldlShowingAd_ = false;
+    std::string ldlCrawlText_;
+    float ldlCrawlX_ = 1620.0f;
+    bool customMsgActive_ = false;
+    std::string customMsgText_;
+    float customMsgX_ = 1620.0f;
+
+    // Alert crawl state
+    size_t alertCrawlIdx_ = 0;
+    float alertCrawlX_ = 1620.0f;
+    bool alertCrawlTonePlayed_ = false;
+
+    std::mutex cmdMu_;
+};
