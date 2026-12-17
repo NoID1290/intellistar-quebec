@@ -87,12 +87,26 @@ echo "[NDI-Setup] Found NDI library directory: ${LIB_DIR}"
 # 3. Compile standalone NDI bridge binary
 echo "[NDI-Setup] Building IntelliSTAR NDI Bridge (bin/ndi-bridge)..."
 
-g++ -O2 -pthread -I"${SDK_DIR}/include" \
-  "${APP_DIR}/scripts/ndi-bridge.cpp" \
-  -L"${LIB_DIR}" \
-  -Wl,-rpath="${LIB_DIR}" \
-  -lndi \
-  -o "${APP_DIR}/bin/ndi-bridge"
+if command -v g++ >/dev/null 2>&1; then
+  g++ -O2 -pthread -I"${SDK_DIR}/include" \
+    "${APP_DIR}/scripts/ndi-bridge.cpp" \
+    -L"${LIB_DIR}" \
+    -Wl,-rpath="${LIB_DIR}" \
+    -lndi \
+    -o "${APP_DIR}/bin/ndi-bridge"
+elif command -v flatpak >/dev/null 2>&1 && flatpak info org.freedesktop.Sdk//25.08 >/dev/null 2>&1; then
+  flatpak run --filesystem=host --command=sh org.freedesktop.Sdk//25.08 -c "
+    g++ -O2 -pthread -I'${SDK_DIR}/include' \
+      '${APP_DIR}/scripts/ndi-bridge.cpp' \
+      -L'${LIB_DIR}' \
+      -Wl,-rpath='${LIB_DIR}' \
+      -lndi \
+      -o '${APP_DIR}/bin/ndi-bridge'
+  "
+else
+  echo "[NDI-Setup] Error: Neither host g++ nor org.freedesktop.Sdk//25.08 found." >&2
+  exit 1
+fi
 
 chmod +x "${APP_DIR}/bin/ndi-bridge"
 

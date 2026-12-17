@@ -264,12 +264,26 @@ CMakeFiles/intellistar-gl.dir/src/weather_service.cpp.o: \
  /usr/include/c++/15.2.0/bits/unordered_map.h \
  /usr/include/c++/15.2.0/bits/hashtable.h \
  /usr/include/c++/15.2.0/bits/hashtable_policy.h \
- /usr/include/c++/15.2.0/array /usr/include/c++/15.2.0/mutex \
- /usr/include/c++/15.2.0/bits/chrono.h /usr/include/c++/15.2.0/ratio \
- /usr/include/c++/15.2.0/ctime /usr/include/c++/15.2.0/bits/unique_lock.h \
+ /usr/include/c++/15.2.0/array /usr/include/c++/15.2.0/memory \
+ /usr/include/c++/15.2.0/bits/stl_tempbuf.h \
+ /usr/include/c++/15.2.0/bits/stl_raw_storage_iter.h \
+ /usr/include/c++/15.2.0/bits/align.h \
+ /usr/include/c++/15.2.0/bits/unique_ptr.h \
+ /usr/include/c++/15.2.0/bits/shared_ptr.h \
+ /usr/include/c++/15.2.0/bits/shared_ptr_base.h \
+ /usr/include/c++/15.2.0/bits/allocated_ptr.h \
+ /usr/include/c++/15.2.0/ext/concurrence.h \
+ /usr/include/c++/15.2.0/bits/shared_ptr_atomic.h \
+ /usr/include/c++/15.2.0/backward/auto_ptr.h \
+ /usr/include/c++/15.2.0/bits/ranges_uninitialized.h \
+ /usr/include/c++/15.2.0/bits/ranges_algobase.h \
+ /usr/include/c++/15.2.0/pstl/glue_memory_defs.h \
+ /usr/include/c++/15.2.0/pstl/execution_defs.h \
+ /usr/include/c++/15.2.0/mutex /usr/include/c++/15.2.0/bits/chrono.h \
+ /usr/include/c++/15.2.0/ratio /usr/include/c++/15.2.0/ctime \
+ /usr/include/c++/15.2.0/bits/unique_lock.h \
  /usr/include/c++/15.2.0/thread /usr/include/c++/15.2.0/stop_token \
  /usr/include/c++/15.2.0/bits/std_thread.h \
- /usr/include/c++/15.2.0/bits/unique_ptr.h \
  /usr/include/c++/15.2.0/semaphore \
  /usr/include/c++/15.2.0/bits/semaphore_base.h \
  /usr/include/c++/15.2.0/bits/atomic_timed_wait.h \
@@ -303,18 +317,10 @@ CMakeFiles/intellistar-gl.dir/src/weather_service.cpp.o: \
  /usr/include/c++/15.2.0/bits/algorithmfwd.h \
  /usr/include/c++/15.2.0/bits/stl_heap.h \
  /usr/include/c++/15.2.0/bits/uniform_int_dist.h \
- /usr/include/c++/15.2.0/bits/stl_tempbuf.h \
  /usr/include/c++/15.2.0/bits/ranges_algo.h \
- /usr/include/c++/15.2.0/bits/ranges_algobase.h \
  /usr/include/c++/15.2.0/pstl/glue_algorithm_defs.h \
- /usr/include/c++/15.2.0/pstl/execution_defs.h \
- /usr/include/c++/15.2.0/chrono /usr/include/c++/15.2.0/bits/shared_ptr.h \
- /usr/include/c++/15.2.0/bits/shared_ptr_base.h \
- /usr/include/c++/15.2.0/bits/allocated_ptr.h \
- /usr/include/c++/15.2.0/ext/concurrence.h \
- /usr/include/c++/15.2.0/bits/align.h \
- /usr/include/c++/15.2.0/bits/chrono_io.h /usr/include/c++/15.2.0/iomanip \
- /usr/include/c++/15.2.0/locale \
+ /usr/include/c++/15.2.0/chrono /usr/include/c++/15.2.0/bits/chrono_io.h \
+ /usr/include/c++/15.2.0/iomanip /usr/include/c++/15.2.0/locale \
  /usr/include/c++/15.2.0/bits/locale_facets_nonio.h \
  /usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/time_members.h \
  /usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/messages_members.h \
@@ -326,4 +332,6 @@ CMakeFiles/intellistar-gl.dir/src/weather_service.cpp.o: \
  /usr/include/c++/15.2.0/optional /usr/include/c++/15.2.0/span \
  /usr/include/c++/15.2.0/bits/formatfwd.h \
  /usr/include/c++/15.2.0/bits/unicode.h \
- /usr/include/c++/15.2.0/bits/unicode-data.h
+ /usr/include/c++/15.2.0/bits/unicode-data.h \
+ /usr/include/c++/15.2.0/unordered_set \
+ /usr/include/c++/15.2.0/bits/unordered_set.h

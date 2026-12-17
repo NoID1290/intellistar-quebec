@@ -119,6 +119,11 @@ int main(int argc, char** argv) {
     cfg.apiBaseUrl = apiUrl;
     cfg.load();
 
+    if (pipeRawRgba) {
+        // Large stdout buffer minimizes syscall overhead when streaming 1080p RGBA at 30/60fps
+        std::setvbuf(stdout, nullptr, _IOFBF, 1 << 20);
+    }
+
     std::fprintf(stderr, "[IntelliSTAR-GL] AppDir=%s | API=%s | City=%s (%.3f, %.3f) | Package=%d | %dx%d @ %dfps\n",
                  cfg.appDir.c_str(), cfg.apiBaseUrl.c_str(), cfg.mainCity.displayName.c_str(),
                  cfg.mainCity.lat, cfg.mainCity.lon, cfg.appearance.graphicsPackage, width, height, targetFps);
@@ -187,9 +192,15 @@ int main(int argc, char** argv) {
     }
 
     TextRenderer textRenderer;
-    textRenderer.init(cfg.webrootDir + "/fonts");
+    if (!textRenderer.init(cfg.webrootDir + "/fonts", cfg.appearance.is2027())) return 1;
 
     AssetManager assets(cfg.webrootDir);
+    // Preload alert & bulletin textures at startup so alert transitions never hitch the render loop
+    assets.getTexture("images/Warning.png");
+    assets.getTexture("images/Advisory.png");
+    assets.getTexture(cfg.appearance.graphicsPackage >= 2026 ? "images/2026/domesticBulletin.png" : "images/domesticBulletin.png");
+    assets.getTexture(cfg.appearance.graphicsPackage >= 2026 ? "images/boxes/2026/nws_headlines_box.png" : "images/boxes/nws_headlines_box.png");
+    assets.getTexture("images/2026/ecccLogo.png");
 
     WeatherService weather(cfg);
     weather.loadTables(cfg.dataDir);
@@ -355,7 +366,7 @@ int main(int argc, char** argv) {
 
             renderer.beginFrame();
             slides.render(renderer, textRenderer, assets);
-            renderer.endFrame(!pipeRawRgba);
+            renderer.endFrame(!pipeRawRgba, pipeRawRgba);
 
             if (pipeRawRgba) {
                 int rw = 0, rh = 0;

@@ -231,6 +231,8 @@ bool AudioEngine::init(bool enableAudioDevice, int udpPcmPort) {
     if (udpPcmPort > 0) {
         udpSock_ = ::socket(AF_INET, SOCK_DGRAM, 0);
         if (udpSock_ >= 0) {
+            int sndBuf = 524288;
+            ::setsockopt(udpSock_, SOL_SOCKET, SO_SNDBUF, &sndBuf, sizeof(sndBuf));
             std::fprintf(stderr, "[AudioEngine] Streaming 48kHz 16-bit stereo PCM over UDP to 127.0.0.1:%d (for ndi-bridge)\n", udpPcmPort);
             udpPumpThread_ = std::thread(&AudioEngine::udpAudioPumpLoop, this);
         }
@@ -255,6 +257,7 @@ bool AudioEngine::init(bool enableAudioDevice, int udpPcmPort) {
 
     discoverMusicTracks();
     musicLoaderThread_ = std::thread(&AudioEngine::musicLoaderLoop, this);
+    voiceLoaderThread_ = std::thread(&AudioEngine::voiceLoaderLoop, this);
     return true;
 }
 
@@ -281,7 +284,13 @@ void AudioEngine::udpAudioPumpLoop() {
             ::sendto(udpSock_, s16buf.data(), s16buf.size() * sizeof(int16_t), 0,
                      reinterpret_cast<sockaddr*>(&dest), sizeof(dest));
         }
-        std::this_thread::sleep_until(nextWake);
+        auto now = std::chrono::steady_clock::now();
+        if (now < nextWake) {
+            std::this_thread::sleep_until(nextWake);
+        } else if (now - nextWake > std::chrono::milliseconds(200)) {
+            // Resync cleanly after OS suspend/stall so we never burst-flood UDP packets
+            nextWake = now;
+        }
     }
 }
 
@@ -318,6 +327,8 @@ bool AudioEngine::loadVocalData(const std::string& dataDir) {
 
 void AudioEngine::shutdown() {
     if (!alive_.exchange(false)) return;
+    voiceGen_.fetch_add(1, std::memory_order_acq_rel);
+    voiceJobCv_.notify_all();
     if (devId_) {
         SDL_PauseAudioDevice(devId_, 1);
         SDL_CloseAudioDevice(devId_);
@@ -326,12 +337,56 @@ void AudioEngine::shutdown() {
     if (udpPumpThread_.joinable()) udpPumpThread_.join();
     if (udpSock_ >= 0) { ::close(udpSock_); udpSock_ = -1; }
     if (musicLoaderThread_.joinable()) musicLoaderThread_.join();
+    if (voiceLoaderThread_.joinable()) voiceLoaderThread_.join();
     {
         std::lock_guard<std::mutex> lk(ttsThreadMu_);
-        for (auto& t : ttsThreads_) if (t.joinable()) t.join();
+        for (auto& item : ttsThreads_) if (item.thread.joinable()) item.thread.join();
         ttsThreads_.clear();
     }
     mpg123_exit();
+}
+
+void AudioEngine::pruneFinishedTtsLocked() {
+    auto it = ttsThreads_.begin();
+    while (it != ttsThreads_.end()) {
+        if (it->done && it->done->load(std::memory_order_acquire)) {
+            if (it->thread.joinable()) it->thread.join();
+            it = ttsThreads_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void AudioEngine::voiceLoaderLoop() {
+    while (alive_) {
+        VoiceClipJob job;
+        {
+            std::unique_lock<std::mutex> lk(voiceJobMu_);
+            voiceJobCv_.wait(lk, [this]() { return !alive_ || hasVoiceJob_; });
+            if (!alive_) break;
+            job = std::move(pendingVoiceJob_);
+            hasVoiceJob_ = false;
+        }
+
+        if (job.gen != voiceGen_.load(std::memory_order_acquire)) continue;
+
+        std::vector<PcmBuffer> decoded;
+        decoded.reserve(job.filePaths.size());
+        for (const auto& p : job.filePaths) {
+            if (!alive_ || job.gen != voiceGen_.load(std::memory_order_acquire)) break;
+            PcmBuffer buf;
+            if (decodeFile(p, buf)) decoded.push_back(std::move(buf));
+        }
+
+        if (!alive_ || decoded.empty() || job.gen != voiceGen_.load(std::memory_order_acquire)) continue;
+        std::lock_guard<std::mutex> lk(voiceMu_);
+        if (job.gen != voiceGen_.load(std::memory_order_acquire)) continue;
+        voiceQueue_.clear();
+        curVoiceFrame_ = 0;
+        voiceGapSamples_ = 0;
+        for (auto& b : decoded) voiceQueue_.push_back(std::move(b));
+    }
 }
 
 void AudioEngine::discoverMusicTracks() {
@@ -432,6 +487,11 @@ void AudioEngine::stopMusic() {
 }
 
 void AudioEngine::stopVoice() {
+    voiceGen_.fetch_add(1, std::memory_order_acq_rel);
+    {
+        std::lock_guard<std::mutex> jlk(voiceJobMu_);
+        hasVoiceJob_ = false;
+    }
     std::lock_guard<std::mutex> lk(voiceMu_);
     voiceQueue_.clear();
     curVoiceFrame_ = 0;
@@ -559,18 +619,15 @@ void AudioEngine::mixAudio(float* outStereo, int numFrames) {
 }
 
 void AudioEngine::enqueueVoiceClips(const std::vector<std::string>& filePaths) {
-    if (!audioEnabled_ || filePaths.empty()) return;
-    std::vector<PcmBuffer> decoded;
-    for (const auto& p : filePaths) {
-        PcmBuffer buf;
-        if (decodeFile(p, buf)) decoded.push_back(std::move(buf));
+    if (!audioEnabled_ || filePaths.empty() || !alive_) return;
+    uint64_t gen = voiceGen_.fetch_add(1, std::memory_order_acq_rel) + 1;
+    {
+        std::lock_guard<std::mutex> lk(voiceJobMu_);
+        pendingVoiceJob_.gen = gen;
+        pendingVoiceJob_.filePaths = filePaths;
+        hasVoiceJob_ = true;
     }
-    if (decoded.empty()) return;
-    std::lock_guard<std::mutex> lk(voiceMu_);
-    voiceQueue_.clear();
-    curVoiceFrame_ = 0;
-    voiceGapSamples_ = 0;
-    for (auto& b : decoded) voiceQueue_.push_back(std::move(b));
+    voiceJobCv_.notify_one();
 }
 
 void AudioEngine::playCC(int temp, const std::string& condNarration) {
@@ -752,13 +809,23 @@ void AudioEngine::playBulletinTTS(const WeatherAlert& alert, const std::string& 
 
     std::string apiBase = cfg_.apiBaseUrl;
 
+    uint64_t gen = voiceGen_.fetch_add(1, std::memory_order_acq_rel) + 1;
+    auto doneFlag = std::make_shared<std::atomic<bool>>(false);
+
     std::lock_guard<std::mutex> lk(ttsThreadMu_);
-    ttsThreads_.emplace_back([this, introPaths, speech, apiBase, onDurationReady]() {
-        if (!alive_) return;
+    pruneFinishedTtsLocked();
+    ttsThreads_.push_back({doneFlag, std::thread([this, gen, doneFlag, introPaths, speech, apiBase, onDurationReady]() {
+        struct DoneGuard {
+            std::shared_ptr<std::atomic<bool>> flag;
+            ~DoneGuard() { if (flag) flag->store(true, std::memory_order_release); }
+        } guard{doneFlag};
+
+        if (!alive_ || voiceGen_.load(std::memory_order_acquire) != gen) return;
         std::vector<PcmBuffer> queue;
         int totalMs = 0;
 
         for (const auto& p : introPaths) {
+            if (!alive_ || voiceGen_.load(std::memory_order_acquire) != gen) return;
             PcmBuffer b;
             if (decodeFile(p, b)) {
                 totalMs += b.durationMs() + 50;
@@ -766,10 +833,10 @@ void AudioEngine::playBulletinTTS(const WeatherAlert& alert, const std::string& 
             }
         }
 
-        if (!apiBase.empty() && !speech.empty()) {
+        if (!apiBase.empty() && !speech.empty() && voiceGen_.load(std::memory_order_acquire) == gen) {
             std::string url = apiBase + "/api/tts?text=" + HttpClient::urlEncode(speech.substr(0, 2200));
             HttpResponse resp = HttpClient::get(url, 8000);
-            if (resp.ok() && !resp.body.empty()) {
+            if (resp.ok() && !resp.body.empty() && voiceGen_.load(std::memory_order_acquire) == gen) {
                 PcmBuffer ttsBuf;
                 if (decodeWavMemory(resp.body.data(), resp.body.size(), ttsBuf)) {
                     totalMs += ttsBuf.durationMs();
@@ -778,14 +845,17 @@ void AudioEngine::playBulletinTTS(const WeatherAlert& alert, const std::string& 
             }
         }
 
-        if (!alive_) return;
+        if (!alive_ || voiceGen_.load(std::memory_order_acquire) != gen) return;
         if (!queue.empty()) {
             std::lock_guard<std::mutex> vlk(voiceMu_);
+            if (voiceGen_.load(std::memory_order_acquire) != gen) return;
             voiceQueue_.clear();
             curVoiceFrame_ = 0;
             voiceGapSamples_ = 0;
             for (auto& b : queue) voiceQueue_.push_back(std::move(b));
         }
-        if (onDurationReady && totalMs > 0) onDurationReady(totalMs);
-    });
+        if (onDurationReady && totalMs > 0 && voiceGen_.load(std::memory_order_acquire) == gen) {
+            onDurationReady(totalMs);
+        }
+    })});
 }

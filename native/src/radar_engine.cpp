@@ -12,6 +12,7 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMercOrigin = 20037508.342789244;
+constexpr float kWindPanelRight = 448.0f;
 
 int64_t nowEpochMs() {
     using namespace std::chrono;
@@ -51,22 +52,41 @@ Color alertThemeColor(const WeatherAlert& a, float alpha) {
     return Color::hex(0xeab308, alpha);
 }
 
-// Fast RGBA blit helper (src onto dst at integer dx, dy with scaling)
+// Bilinear RGBA blit helper (src onto dst at integer dx, dy with smooth scaling)
 void blitScaledRGBA(DecodedImage& dst, const DecodedImage& src, int dx, int dy, int dw, int dh) {
     if (!dst.valid() || !src.valid() || dw <= 0 || dh <= 0) return;
     int x0 = std::max(0, dx);
     int y0 = std::max(0, dy);
     int x1 = std::min(dst.width, dx + dw);
     int y1 = std::min(dst.height, dy + dh);
+    const float invDw = static_cast<float>(src.width) / static_cast<float>(dw);
+    const float invDh = static_cast<float>(src.height) / static_cast<float>(dh);
     for (int y = y0; y < y1; ++y) {
-        int sy = std::clamp(((y - dy) * src.height) / dh, 0, src.height - 1);
-        const uint8_t* srow = src.rgba.data() + static_cast<size_t>(sy) * src.width * 4;
+        float fy = (static_cast<float>(y - dy) + 0.5f) * invDh - 0.5f;
+        int sy0 = std::clamp(static_cast<int>(std::floor(fy)), 0, src.height - 1);
+        int sy1 = std::min(sy0 + 1, src.height - 1);
+        float wy = std::clamp(fy - sy0, 0.0f, 1.0f);
+        const uint8_t* r0 = src.rgba.data() + static_cast<size_t>(sy0) * src.width * 4;
+        const uint8_t* r1 = src.rgba.data() + static_cast<size_t>(sy1) * src.width * 4;
         uint8_t* drow = dst.rgba.data() + static_cast<size_t>(y) * dst.width * 4;
         for (int x = x0; x < x1; ++x) {
-            int sx = std::clamp(((x - dx) * src.width) / dw, 0, src.width - 1);
-            const uint8_t* sp = srow + sx * 4;
+            float fx = (static_cast<float>(x - dx) + 0.5f) * invDw - 0.5f;
+            int sx0 = std::clamp(static_cast<int>(std::floor(fx)), 0, src.width - 1);
+            int sx1 = std::min(sx0 + 1, src.width - 1);
+            float wx = std::clamp(fx - sx0, 0.0f, 1.0f);
+            const uint8_t* p00 = r0 + sx0 * 4;
+            const uint8_t* p10 = r0 + sx1 * 4;
+            const uint8_t* p01 = r1 + sx0 * 4;
+            const uint8_t* p11 = r1 + sx1 * 4;
+            float w00 = (1.0f - wx) * (1.0f - wy);
+            float w10 = wx * (1.0f - wy);
+            float w01 = (1.0f - wx) * wy;
+            float w11 = wx * wy;
             uint8_t* dp = drow + x * 4;
-            dp[0] = sp[0]; dp[1] = sp[1]; dp[2] = sp[2]; dp[3] = 255;
+            dp[0] = static_cast<uint8_t>(std::clamp(p00[0]*w00 + p10[0]*w10 + p01[0]*w01 + p11[0]*w11 + 0.5f, 0.0f, 255.0f));
+            dp[1] = static_cast<uint8_t>(std::clamp(p00[1]*w00 + p10[1]*w10 + p01[1]*w01 + p11[1]*w11 + 0.5f, 0.0f, 255.0f));
+            dp[2] = static_cast<uint8_t>(std::clamp(p00[2]*w00 + p10[2]*w10 + p01[2]*w01 + p11[2]*w11 + 0.5f, 0.0f, 255.0f));
+            dp[3] = 255;
         }
     }
 }
@@ -117,6 +137,97 @@ void processCloudImage(DecodedImage& img) {
     }
 }
 
+// Smooths jagged 1km discrete Radar_1km_SfcPrecipType staircase edges into silky
+// broadcast-TV contours using a fast 2-pass separable premultiplied-alpha box blur
+// (runs off-thread during HTTP decode — zero render-loop cost, preserves exact precip hues).
+void smoothRadarPrecipImage(DecodedImage& img) {
+    if (!img.valid()) return;
+    const int w = img.width;
+    const int h = img.height;
+    const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+    std::vector<float> cur(n * 4, 0.0f);
+    std::vector<float> tmp(n * 4, 0.0f);
+
+    // Convert to premultiplied RGBA floats
+    for (size_t i = 0; i < n; ++i) {
+        const uint8_t* p = img.rgba.data() + i * 4;
+        float a = p[3] / 255.0f;
+        cur[i * 4 + 0] = p[0] * a;
+        cur[i * 4 + 1] = p[1] * a;
+        cur[i * 4 + 2] = p[2] * a;
+        cur[i * 4 + 3] = a;
+    }
+
+    auto blurPass = [&](int rad) {
+        const float inv = 1.0f / static_cast<float>(2 * rad + 1);
+        // Horizontal pass: cur -> tmp
+        for (int y = 0; y < h; ++y) {
+            const size_t row = static_cast<size_t>(y) * w;
+            float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+            for (int k = -rad; k <= rad; ++k) {
+                int x = std::clamp(k, 0, w - 1);
+                const float* p = &cur[(row + x) * 4];
+                s0 += p[0]; s1 += p[1]; s2 += p[2]; s3 += p[3];
+            }
+            for (int x = 0; x < w; ++x) {
+                float* d = &tmp[(row + x) * 4];
+                d[0] = s0 * inv; d[1] = s1 * inv; d[2] = s2 * inv; d[3] = s3 * inv;
+                int xOut = std::max(0, x - rad);
+                int xIn  = std::min(w - 1, x + rad + 1);
+                const float* pOut = &cur[(row + xOut) * 4];
+                const float* pIn  = &cur[(row + xIn) * 4];
+                s0 += pIn[0] - pOut[0];
+                s1 += pIn[1] - pOut[1];
+                s2 += pIn[2] - pOut[2];
+                s3 += pIn[3] - pOut[3];
+            }
+        }
+        // Vertical pass: tmp -> cur
+        for (int x = 0; x < w; ++x) {
+            float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+            for (int k = -rad; k <= rad; ++k) {
+                int y = std::clamp(k, 0, h - 1);
+                const float* p = &tmp[(static_cast<size_t>(y) * w + x) * 4];
+                s0 += p[0]; s1 += p[1]; s2 += p[2]; s3 += p[3];
+            }
+            for (int y = 0; y < h; ++y) {
+                float* d = &cur[(static_cast<size_t>(y) * w + x) * 4];
+                d[0] = s0 * inv; d[1] = s1 * inv; d[2] = s2 * inv; d[3] = s3 * inv;
+                int yOut = std::max(0, y - rad);
+                int yIn  = std::min(h - 1, y + rad + 1);
+                const float* pOut = &tmp[(static_cast<size_t>(yOut) * w + x) * 4];
+                const float* pIn  = &tmp[(static_cast<size_t>(yIn) * w + x) * 4];
+                s0 += pIn[0] - pOut[0];
+                s1 += pIn[1] - pOut[1];
+                s2 += pIn[2] - pOut[2];
+                s3 += pIn[3] - pOut[3];
+            }
+        }
+    };
+
+    // Two fast passes (rad=3 + rad=2) approximate a smooth Gaussian contour filter
+    blurPass(3);
+    blurPass(2);
+
+    // Un-premultiply and apply crisp soft-thresholded broadcast opacity (88% peak translucency)
+    for (size_t i = 0; i < n; ++i) {
+        float a = cur[i * 4 + 3];
+        uint8_t* p = img.rgba.data() + i * 4;
+        if (a < 0.08f) {
+            p[0] = p[1] = p[2] = p[3] = 0;
+            continue;
+        }
+        float invA = 1.0f / a;
+        // Soft S-curve alpha contour eliminates fuzzy halo while rounding staircase corners cleanly
+        float shapedA = std::clamp((a - 0.12f) / 0.52f, 0.0f, 1.0f);
+        shapedA = shapedA * shapedA * (3.0f - 2.0f * shapedA);
+        p[0] = static_cast<uint8_t>(std::clamp(cur[i * 4 + 0] * invA, 0.0f, 255.0f));
+        p[1] = static_cast<uint8_t>(std::clamp(cur[i * 4 + 1] * invA, 0.0f, 255.0f));
+        p[2] = static_cast<uint8_t>(std::clamp(cur[i * 4 + 2] * invA, 0.0f, 255.0f));
+        p[3] = static_cast<uint8_t>(std::clamp(shapedA * 224.0f, 0.0f, 224.0f));
+    }
+}
+
 } // namespace
 
 RadarEngine::RadarEngine(AppConfig& cfg, WeatherService& weather)
@@ -133,8 +244,8 @@ void RadarEngine::shutdown() {
     alive_ = false;
     {
         std::lock_guard<std::mutex> lk(threadMu_);
-        for (auto& t : bgThreads_) {
-            if (t.joinable()) t.join();
+        for (auto& item : bgThreads_) {
+            if (item.thread.joinable()) item.thread.join();
         }
         bgThreads_.clear();
     }
@@ -147,16 +258,29 @@ void RadarEngine::shutdown() {
 }
 
 void RadarEngine::spawnBg(std::function<void()> fn) {
+    auto doneFlag = std::make_shared<std::atomic<bool>>(false);
     std::lock_guard<std::mutex> lk(threadMu_);
-    // Detach is unsafe on exit; track joinable threads (cap active threads)
-    if (bgThreads_.size() > 24) {
-        // Keep bounded
-    }
-    bgThreads_.emplace_back(std::move(fn));
+    pruneFinishedThreads();
+    bgThreads_.push_back({doneFlag, std::thread([fn = std::move(fn), doneFlag]() mutable {
+        struct DoneGuard {
+            std::shared_ptr<std::atomic<bool>> flag;
+            ~DoneGuard() { if (flag) flag->store(true, std::memory_order_release); }
+        } guard{doneFlag};
+        fn();
+    })});
 }
 
 void RadarEngine::pruneFinishedThreads() {
-    // Threads are joined on shutdown
+    // Caller holds threadMu_
+    auto it = bgThreads_.begin();
+    while (it != bgThreads_.end()) {
+        if (it->done && it->done->load(std::memory_order_acquire)) {
+            if (it->thread.joinable()) it->thread.join();
+            it = bgThreads_.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 bool RadarEngine::loadQuebecBoundary(const std::string& dataDir) {
@@ -291,13 +415,19 @@ std::vector<RadarEngine::PlacedCity> RadarEngine::resolveCityPlacements(
         return false;
     };
 
+    const bool sidebar = cfg_.appearance.is2027() && activeLayer_ == RadarLayerType::Wind;
+    const float leftEdge = sidebar ? kWindPanelRight + 12 : 30;
     for (const auto& pin : region.cities) {
         if (static_cast<int>(placed.size()) >= maxCities) break;
         Vec2 p = latLonToScreen(pin.lat, pin.lon, b);
-        if (p.y < 235.0f || p.y > 835.0f || p.x < 35.0f || p.x > 1560.0f) continue;
+        if (p.y < (sidebar ? 60 : 235) || p.y > 835 || p.x < (sidebar ? leftEdge + 14 : 35) || p.x > 1560) continue;
 
         float labelW = std::ceil(pin.name.size() * 14.5f) + 28.0f;
         float padX = 14.0f, padY = 12.0f;
+        if (sidebar) {
+            labelW = std::max(labelW, 224.0f);
+            padY = 22;
+        }
 
         Box rightBox{p.x - padX, p.y - 16.0f - padY, p.x + labelW + padX, p.y + 16.0f + padY};
         Box leftBox{p.x - labelW - padX, p.y - 16.0f - padY, p.x + padX, p.y + 16.0f + padY};
@@ -308,7 +438,7 @@ std::vector<RadarEngine::PlacedCity> RadarEngine::resolveCityPlacements(
             occupied.push_back(rightBox);
             useLeft = false;
             ok = true;
-        } else if (leftBox.x1 >= 30.0f && !overlaps(leftBox)) {
+        } else if (leftBox.x1 >= leftEdge && !overlaps(leftBox)) {
             occupied.push_back(leftBox);
             useLeft = true;
             ok = true;
@@ -327,13 +457,14 @@ std::vector<RadarEngine::PlacedCity> RadarEngine::resolveCityPlacements(
         int spd = 0, gst = 0;
         double deg = 240.0;
         if (weather_.lookupCachedWind(pin.name, pin.lat, pin.lon, spd, deg, gst)) {
+            pc.hasWindData = true;
             pc.windSpeedKmh = spd;
             pc.windDirDeg = deg;
             pc.windGustsKmh = gst;
         } else {
-            auto snap = weather_.snapshot();
-            int baseSpd = std::max(8, snap.current.windSpeed);
-            double baseDeg = snap.current.windDeg > 0 ? snap.current.windDeg : 245.0;
+            auto snap = weather_.snapshotPtr();
+            int baseSpd = std::max(8, snap->current.windSpeed);
+            double baseDeg = snap->current.windDeg > 0 ? snap->current.windDeg : 245.0;
             double h = std::sin(pin.lat * 12.9898 + pin.lon * 78.233) * 43758.5453;
             double frac = h - std::floor(h);
             pc.windSpeedKmh = std::max(4, baseSpd + static_cast<int>((frac - 0.5) * 12.0));
@@ -351,14 +482,35 @@ void RadarEngine::enqueueBasemapFetch(const MapRegionSpec& region) {
 
     TileBounds b = computeBounds(region.lat, region.lon, region.zoom);
     std::string key = region.key;
+    double regionZoom = region.zoom;
 
-    spawnBg([this, key, b]() {
+    spawnBg([this, key, b, regionZoom]() {
         if (!alive_) return;
+
+        // 1. Primary: single-request native 1620x1080 ArcGIS World_Imagery HD export
+        //    Exact EPSG:3857 bbox match, server-side supersampling, zero tile seams!
+        {
+            char exportUrl[512];
+            std::snprintf(exportUrl, sizeof(exportUrl),
+                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export"
+                "?bbox=%.2f,%.2f,%.2f,%.2f&bboxSR=3857&imageSR=3857&size=%d,%d&format=jpg&f=image",
+                b.minX, b.minY, b.maxX, b.maxY, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H);
+            HttpResponse resp = HttpClient::get(exportUrl, 9000);
+            if (resp.ok() && !resp.body.empty()) {
+                DecodedImage img = AssetManager::decodeAutoMemory(resp.body.data(), resp.body.size());
+                if (img.valid() && img.width >= 640 && img.height >= 360) {
+                    std::lock_guard<std::mutex> lk(uploadMu_);
+                    pendingUploads_.push_back({key, std::move(img), -1, ""});
+                    return;
+                }
+            }
+        }
+
+        // 2. Fallback: high-resolution bilinear tile stitching (rounded zoom for >=1:1 sharpness)
         DecodedImage canvas;
         canvas.width = GLRenderer::LOGICAL_W;
         canvas.height = GLRenderer::LOGICAL_H;
         canvas.rgba.resize(static_cast<size_t>(canvas.width) * canvas.height * 4);
-        // Dark sapphire fallback background (#0b1626)
         for (int i = 0; i < canvas.width * canvas.height; ++i) {
             canvas.rgba[i * 4 + 0] = 11;
             canvas.rgba[i * 4 + 1] = 22;
@@ -366,26 +518,33 @@ void RadarEngine::enqueueBasemapFetch(const MapRegionSpec& region) {
             canvas.rgba[i * 4 + 3] = 255;
         }
 
-        int maxTile = (1 << b.baseZoom) - 1;
-        int txMin = static_cast<int>(std::floor(b.leftPixel / 256.0));
-        int tyMin = static_cast<int>(std::floor(b.topPixel / 256.0));
-        int txMax = static_cast<int>(std::floor((b.leftPixel + GLRenderer::LOGICAL_W / b.scale) / 256.0));
-        int tyMax = static_cast<int>(std::floor((b.topPixel + GLRenderer::LOGICAL_H / b.scale) / 256.0));
+        int tileZoom = std::clamp(static_cast<int>(std::round(regionZoom)), 2, 14);
+        double tileScale = std::pow(2.0, regionZoom - tileZoom);
+        double n = std::pow(2.0, tileZoom);
+        double totalPx = n * 256.0;
+        double leftPx = ((b.minX + kMercOrigin) / (2.0 * kMercOrigin)) * totalPx;
+        double topPx = ((kMercOrigin - b.maxY) / (2.0 * kMercOrigin)) * totalPx;
 
-        int tileScreenSize = static_cast<int>(std::ceil(256.0 * b.scale)) + 1;
+        int maxTile = (1 << tileZoom) - 1;
+        int txMin = static_cast<int>(std::floor(leftPx / 256.0));
+        int tyMin = static_cast<int>(std::floor(topPx / 256.0));
+        int txMax = static_cast<int>(std::floor((leftPx + GLRenderer::LOGICAL_W / tileScale) / 256.0));
+        int tyMax = static_cast<int>(std::floor((topPx + GLRenderer::LOGICAL_H / tileScale) / 256.0));
+
+        int tileScreenSize = static_cast<int>(std::ceil(256.0 * tileScale)) + 1;
         for (int ty = std::max(0, tyMin); ty <= std::min(maxTile, tyMax) && alive_; ++ty) {
             for (int tx = txMin; tx <= txMax && alive_; ++tx) {
                 int wtx = ((tx % (maxTile + 1)) + (maxTile + 1)) % (maxTile + 1);
                 char url[256];
                 std::snprintf(url, sizeof(url),
                     "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%d/%d/%d",
-                    b.baseZoom, ty, wtx);
+                    tileZoom, ty, wtx);
                 HttpResponse resp = HttpClient::get(url, 5000);
                 if (resp.ok() && !resp.body.empty()) {
                     DecodedImage tile = AssetManager::decodeAutoMemory(resp.body.data(), resp.body.size());
                     if (tile.valid()) {
-                        int dx = static_cast<int>(std::floor((tx * 256.0 - b.leftPixel) * b.scale));
-                        int dy = static_cast<int>(std::floor((ty * 256.0 - b.topPixel) * b.scale));
+                        int dx = static_cast<int>(std::floor((tx * 256.0 - leftPx) * tileScale));
+                        int dy = static_cast<int>(std::floor((ty * 256.0 - topPx) * tileScale));
                         blitScaledRGBA(canvas, tile, dx, dy, tileScreenSize, tileScreenSize);
                     }
                 }
@@ -412,55 +571,103 @@ void RadarEngine::enqueueWmsFetch(const MapRegionSpec& region, RadarLayerType la
     TileBounds b = computeBounds(region.lat, region.lon, region.zoom);
     int numFrames = (layer == RadarLayerType::Radar) ? 8 : (layer == RadarLayerType::Satellite) ? 6 : 1;
     lf.textures.resize(numFrames, 0);
+    lf.timestamps.resize(numFrames, 0);
     lf.fetchedAtMs = now;
 
-    // Half-res WMS (810x540) upscaled smoothly by OpenGL bilinear filter = 4x faster download & zero lag!
-    const int reqW = (layer == RadarLayerType::Radar) ? 1080 : 810;
-    const int reqH = (layer == RadarLayerType::Radar) ? 720 : 540;
+    // Full native 1620x1080 HD WMS for Radar & Snow, 1280x854 for Satellite clouds
+    const int reqW = (layer == RadarLayerType::Satellite) ? 1280 : GLRenderer::LOGICAL_W;
+    const int reqH = (layer == RadarLayerType::Satellite) ? 854  : GLRenderer::LOGICAL_H;
 
     spawnBg([this, lkey, layer, b, region, numFrames, reqW, reqH]() {
         if (!alive_) return;
         int64_t nowSec = nowEpochMs() / 1000;
-        for (int i = 0; i < numFrames && alive_; ++i) {
+
+        auto fetchOneFrame = [&](int i) {
+            if (!alive_) return;
             char url[1024];
+            int64_t frameTs = 0;
             if (layer == RadarLayerType::Radar) {
-                int64_t latest = ((nowSec - 420) / 360) * 360;
-                int64_t ts = latest - (numFrames - 1 - i) * 360;
-                std::string iso = formatIsoUtc(ts);
+                // ECCC GeoMet 1km Surface Precipitation Type Doppler (Rain / Mixed / Snow / Hail / Freezing Rain)
+                int64_t latest = ((nowSec - 540) / 360) * 360;
+                frameTs = latest - (numFrames - 1 - i) * 360;
+                std::string iso = formatIsoUtc(frameTs);
                 std::snprintf(url, sizeof(url),
                     "https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap"
                     "&BBOX=%.2f,%.2f,%.2f,%.2f&CRS=EPSG:3857&WIDTH=%d&HEIGHT=%d"
-                    "&LAYERS=RADAR_1KM_RRAI&STYLES=Radar-Rain_14colors&FORMAT=image/png&TRANSPARENT=TRUE&TIME=%s",
+                    "&LAYERS=Radar_1km_SfcPrecipType&STYLES=SfcPrecipType_Dis_Fr&FORMAT=image/png&TRANSPARENT=TRUE&TIME=%s",
                     b.minX, b.minY, b.maxX, b.maxY, reqW, reqH, iso.c_str());
             } else if (layer == RadarLayerType::Satellite) {
                 int64_t latestHr = (nowSec / 3600) * 3600;
-                int64_t ts = latestHr - (numFrames - 1 - i) * 3600;
-                int64_t refTs = ((std::min(ts - 3600, nowSec - 10800)) / 21600) * 21600;
+                frameTs = latestHr - (numFrames - 1 - i) * 3600;
+                int64_t refTs = ((std::min(frameTs - 3600, nowSec - 10800)) / 21600) * 21600;
                 const char* wmsLayer = (region.zoom <= 6.2) ? "RDPS_10km_TotalCloudCover" : "HRDPS.CONTINENTAL_NT";
                 std::snprintf(url, sizeof(url),
                     "https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap"
                     "&BBOX=%.2f,%.2f,%.2f,%.2f&CRS=EPSG:3857&WIDTH=%d&HEIGHT=%d"
                     "&LAYERS=%s&STYLES=CLOUD&FORMAT=image/png&TRANSPARENT=TRUE&INTERPOLATION=TRUE&TIME=%s&DIM_REFERENCE_TIME=%s",
                     b.minX, b.minY, b.maxX, b.maxY, reqW, reqH, wmsLayer,
-                    formatIsoUtc(ts).c_str(), formatIsoUtc(refTs).c_str());
+                    formatIsoUtc(frameTs).c_str(), formatIsoUtc(refTs).c_str());
             } else {
-                int64_t latest = ((nowSec - 420) / 360) * 360;
+                frameTs = ((nowSec - 540) / 360) * 360;
                 std::snprintf(url, sizeof(url),
                     "https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap"
                     "&BBOX=%.2f,%.2f,%.2f,%.2f&CRS=EPSG:3857&WIDTH=%d&HEIGHT=%d"
-                    "&LAYERS=RADAR_1KM_RSNO&STYLES=Radar-Snow_14colors&FORMAT=image/png&TRANSPARENT=TRUE&TIME=%s",
-                    b.minX, b.minY, b.maxX, b.maxY, reqW, reqH, formatIsoUtc(latest).c_str());
+                    "&LAYERS=RADAR_1KM_RSNO&STYLES=Radar-Snow_14colors&INTERPOLATION=TRUE&FORMAT=image/png&TRANSPARENT=TRUE&TIME=%s",
+                    b.minX, b.minY, b.maxX, b.maxY, reqW, reqH, formatIsoUtc(frameTs).c_str());
             }
 
-            HttpResponse resp = HttpClient::get(url, 6000);
+            HttpResponse resp = HttpClient::get(url, 8000);
+            DecodedImage img;
             if (resp.ok() && !resp.body.empty()) {
-                DecodedImage img = AssetManager::decodePngMemory(resp.body.data(), resp.body.size());
-                if (img.valid()) {
-                    if (layer == RadarLayerType::Satellite) processCloudImage(img);
-                    std::lock_guard<std::mutex> lk(uploadMu_);
-                    pendingUploads_.push_back({"", std::move(img), i, lkey});
+                img = AssetManager::decodePngMemory(resp.body.data(), resp.body.size());
+            }
+            // Resilient fallback to RADAR_1KM_RRAI if Radar_1km_SfcPrecipType returns a transient error
+            if (!img.valid() && layer == RadarLayerType::Radar && alive_) {
+                std::string iso = formatIsoUtc(frameTs);
+                std::snprintf(url, sizeof(url),
+                    "https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap"
+                    "&BBOX=%.2f,%.2f,%.2f,%.2f&CRS=EPSG:3857&WIDTH=%d&HEIGHT=%d"
+                    "&LAYERS=RADAR_1KM_RRAI&STYLES=Radar-Rain_14colors&INTERPOLATION=TRUE&FORMAT=image/png&TRANSPARENT=TRUE&TIME=%s",
+                    b.minX, b.minY, b.maxX, b.maxY, reqW, reqH, iso.c_str());
+                HttpResponse fb = HttpClient::get(url, 8000);
+                if (fb.ok() && !fb.body.empty()) {
+                    img = AssetManager::decodePngMemory(fb.body.data(), fb.body.size());
                 }
             }
+            if (img.valid()) {
+                if (layer == RadarLayerType::Satellite) processCloudImage(img);
+                else if (layer == RadarLayerType::Radar) smoothRadarPrecipImage(img);
+                std::lock_guard<std::mutex> lk(uploadMu_);
+                pendingUploads_.push_back({"", std::move(img), i, lkey, frameTs});
+            }
+        };
+
+        // Fetch multi-frame loops in parallel (up to 4 concurrent GeoMet requests)
+        if (numFrames <= 1) {
+            fetchOneFrame(0);
+        } else {
+            std::atomic<int> nextIdx{0};
+            int workerCount = std::min(4, numFrames);
+            std::vector<std::thread> workers;
+            workers.reserve(workerCount);
+            for (int w = 0; w < workerCount; ++w) {
+                workers.emplace_back([&]() {
+                    while (alive_) {
+                        int idx = nextIdx.fetch_add(1);
+                        if (idx >= numFrames) break;
+                        fetchOneFrame(idx);
+                    }
+                });
+            }
+            for (auto& t : workers) {
+                if (t.joinable()) t.join();
+            }
+        }
+
+        // Notify render thread that WMS batch finished so 5-min refresh can re-trigger later
+        {
+            std::lock_guard<std::mutex> lk(uploadMu_);
+            pendingUploads_.push_back({"", {}, -2, lkey});
         }
     });
 }
@@ -470,7 +677,11 @@ void RadarEngine::enqueueWindSnowDataFetch(const std::string& regionKey, std::ve
     {
         std::lock_guard<std::mutex> lk(envMu_);
         if (layer == RadarLayerType::Snow && snowCityCache_.count(regionKey)) return;
-        if (layer == RadarLayerType::Wind && windCityCache_.count(regionKey)) return;
+        auto wind = windCityCache_.find(regionKey);
+        if (layer == RadarLayerType::Wind && wind != windCityCache_.end()) {
+            if (!cfg_.appearance.is2027() || nowEpochMs() - wind->second.fetchedAtMs < 600000) return;
+            windCityCache_.erase(wind);
+        }
     }
 
     spawnBg([this, regionKey, cities = std::move(cities), layer]() mutable {
@@ -502,7 +713,8 @@ void RadarEngine::enqueueWindSnowDataFetch(const std::string& regionKey, std::ve
                 cities[idx].snowCm = std::max(static_cast<int>(std::llround(depthM * 100.0)),
                                               static_cast<int>(std::llround(dailySum)));
             } else {
-                if (cur.has("wind_speed_10m")) {
+                if (cur.get("wind_speed_10m").isNumber()) {
+                    cities[idx].hasWindData = true;
                     cities[idx].windSpeedKmh = static_cast<int>(std::llround(cur.get("wind_speed_10m").asNumber(10.0)));
                     cities[idx].windDirDeg = cur.get("wind_direction_10m").asNumber(240.0);
                     cities[idx].windGustsKmh = static_cast<int>(std::llround(cur.get("wind_gusts_10m").asNumber(0.0)));
@@ -517,7 +729,7 @@ void RadarEngine::enqueueWindSnowDataFetch(const std::string& regionKey, std::ve
 
         std::lock_guard<std::mutex> lk(envMu_);
         if (layer == RadarLayerType::Snow) snowCityCache_[regionKey] = std::move(cities);
-        else windCityCache_[regionKey] = std::move(cities);
+        else windCityCache_[regionKey] = {std::move(cities), nowEpochMs()};
     });
 }
 
@@ -528,6 +740,11 @@ void RadarEngine::processPendingUploads() {
         batch.swap(pendingUploads_);
     }
     for (auto& u : batch) {
+        if (u.frameIdx == -2) {
+            auto it = layerFrames_.find(u.layerKey);
+            if (it != layerFrames_.end()) it->second.fetching = false;
+            continue;
+        }
         if (!u.img.valid()) continue;
         GLuint tex = GLRenderer::createTextureRGBA(u.img.width, u.img.height, u.img.rgba.data(), true, true);
         if (u.frameIdx < 0) {
@@ -537,8 +754,10 @@ void RadarEngine::processPendingUploads() {
         } else {
             auto& lf = layerFrames_[u.layerKey];
             if (u.frameIdx >= static_cast<int>(lf.textures.size())) lf.textures.resize(u.frameIdx + 1, 0);
+            if (u.frameIdx >= static_cast<int>(lf.timestamps.size())) lf.timestamps.resize(u.frameIdx + 1, 0);
             if (lf.textures[u.frameIdx]) GLRenderer::destroyTexture(lf.textures[u.frameIdx]);
             lf.textures[u.frameIdx] = tex;
+            lf.timestamps[u.frameIdx] = u.timestampSec;
         }
     }
 }
@@ -563,31 +782,42 @@ void RadarEngine::activate(const MapRegionSpec& region, RadarLayerType layer, co
     }
 }
 
+void RadarEngine::prefetch(const MapRegionSpec& region, RadarLayerType layer) {
+    enqueueBasemapFetch(region);
+    if (layer == RadarLayerType::Radar || layer == RadarLayerType::Satellite || layer == RadarLayerType::Snow) {
+        enqueueWmsFetch(region, layer);
+    }
+}
+
 void RadarEngine::deactivate() {
     active_ = false;
 }
 
 void RadarEngine::initWindParticles() {
-    windParticles_.resize(320);
+    windParticles_.resize(340);
     for (auto& p : windParticles_) {
         p.x = static_cast<float>(std::rand() % GLRenderer::LOGICAL_W);
-        p.y = 220.0f + static_cast<float>(std::rand() % 640);
-        p.maxLife = 45 + (std::rand() % 45);
-        p.age = std::rand() % p.maxLife;
-        p.speedMult = 0.75f + (std::rand() % 50) / 100.0f;
+        p.y = 220.0f + static_cast<float>(std::rand() % 660);
+        p.maxLifeSec = 2.4f + (std::rand() % 200) * 0.01f; // 2.4s .. 4.4s real-time lifetime
+        p.ageSec = (std::rand() % 100) * 0.01f * p.maxLifeSec;
+        p.trailSampleAcc = 0.0f;
+        p.speedMult = 0.78f + (std::rand() % 45) * 0.01f;
         p.trail.clear();
+        p.trail.reserve(16);
     }
 }
 
 void RadarEngine::initSnowFlakes() {
-    snowFlakes_.resize(65);
-    for (auto& f : snowFlakes_) {
+    snowFlakes_.resize(85);
+    for (size_t i = 0; i < snowFlakes_.size(); ++i) {
+        auto& f = snowFlakes_[i];
+        f.foreground = (i % 4 == 0);
         f.x = static_cast<float>(std::rand() % GLRenderer::LOGICAL_W);
         f.y = static_cast<float>(std::rand() % GLRenderer::LOGICAL_H);
-        f.size = 1.6f + (std::rand() % 28) * 0.1f;
-        f.speedY = 1.0f + (std::rand() % 22) * 0.1f;
+        f.size = f.foreground ? (3.2f + (std::rand() % 22) * 0.1f) : (1.4f + (std::rand() % 16) * 0.1f);
+        f.speedY = f.foreground ? (68.0f + (std::rand() % 42)) : (34.0f + (std::rand() % 32)); // px/sec
         f.phase = (std::rand() % 628) * 0.01f;
-        f.alpha = 0.45f + (std::rand() % 45) * 0.01f;
+        f.alpha = f.foreground ? (0.48f + (std::rand() % 28) * 0.01f) : (0.35f + (std::rand() % 40) * 0.01f);
     }
 }
 
@@ -596,14 +826,18 @@ void RadarEngine::updateAndDrawWind(GLRenderer& r, TextRenderer& tr, float dtSec
     {
         std::lock_guard<std::mutex> lk(envMu_);
         auto it = windCityCache_.find(activeRegion_.key);
-        if (it != windCityCache_.end() && it->second.size() == placedCities_.size()) {
+        if (it != windCityCache_.end() && it->second.cities.size() == placedCities_.size()) {
             for (size_t i = 0; i < placedCities_.size(); ++i) {
-                placedCities_[i].windSpeedKmh = it->second[i].windSpeedKmh;
-                placedCities_[i].windDirDeg = it->second[i].windDirDeg;
-                placedCities_[i].windGustsKmh = it->second[i].windGustsKmh;
+                const auto& obs = it->second.cities[i];
+                placedCities_[i].windSpeedKmh = obs.windSpeedKmh;
+                placedCities_[i].windDirDeg = obs.windDirDeg;
+                placedCities_[i].windGustsKmh = obs.windGustsKmh;
+                placedCities_[i].hasWindData = obs.hasWindData;
             }
         }
     }
+
+    dtSec = std::clamp(dtSec, 0.0f, 0.05f);
 
     // 1. Velocity Glow Field (2.0s cubic ease-out bloom)
     float t = std::clamp(slideElapsed / 2.0f, 0.0f, 1.0f);
@@ -614,8 +848,12 @@ void RadarEngine::updateAndDrawWind(GLRenderer& r, TextRenderer& tr, float dtSec
         r.drawRadialGlow(c.sx, c.sy, rad, rad, col, col.withAlpha(0.0f));
     }
 
-    // 2. 320 IDW Wind Streamlines
-    const float frameStep = dtSec * 60.0f;
+    // 2. 340 Framerate-Independent Broadcast IDW Wind Streamlines (identical smooth speed at 30/60/120fps)
+    constexpr float kTrailSampleIntervalSec = 0.032f;
+    constexpr size_t kMaxTrailPts = 14;
+    std::vector<Vec2> drawPts;
+    drawPts.reserve(kMaxTrailPts + 1);
+
     for (auto& p : windParticles_) {
         // IDW vector interpolation across placedCities_
         float sumU = 0.0f, sumV = 0.0f, sumW = 0.0f;
@@ -634,87 +872,202 @@ void RadarEngine::updateAndDrawWind(GLRenderer& r, TextRenderer& tr, float dtSec
         float vx = (sumW > 0.0f) ? (sumU / sumW) : 12.0f;
         float vy = (sumW > 0.0f) ? (sumV / sumW) : 4.0f;
         float spd = std::hypot(vx, vy);
-        float stepPx = std::clamp(spd * 0.24f, 2.5f, 12.5f) * p.speedMult * frameStep;
+
+        // Graceful broadcast meteorology speed in logical pixels/sec (calm 42 px/s .. strong 195 px/s)
+        float speedPxPerSec = std::clamp(spd * 3.8f, 42.0f, 195.0f) * p.speedMult;
+        float stepPx = speedPxPerSec * dtSec;
         if (spd > 0.01f) {
             p.x += (vx / spd) * stepPx;
             p.y += (vy / spd) * stepPx;
         }
-        p.trail.push_back({p.x, p.y});
-        if (p.trail.size() > 6) p.trail.erase(p.trail.begin());
 
-        p.age++;
-        if (p.age >= p.maxLife || p.x < -20 || p.x > GLRenderer::LOGICAL_W + 20 || p.y < 180 || p.y > 960) {
+        if (p.trail.empty()) {
+            p.trail.push_back({p.x, p.y});
+        } else {
+            p.trailSampleAcc += dtSec;
+            if (p.trailSampleAcc >= kTrailSampleIntervalSec) {
+                p.trailSampleAcc -= kTrailSampleIntervalSec;
+                p.trail.push_back({p.x, p.y});
+                if (p.trail.size() > kMaxTrailPts) p.trail.erase(p.trail.begin());
+            }
+        }
+
+        p.ageSec += dtSec;
+        if (p.ageSec >= p.maxLifeSec || p.x < -25 || p.x > GLRenderer::LOGICAL_W + 25 || p.y < 180 || p.y > 960) {
             p.x = static_cast<float>(std::rand() % GLRenderer::LOGICAL_W);
             p.y = 220.0f + static_cast<float>(std::rand() % 660);
-            p.age = 0;
+            p.ageSec = 0.0f;
+            p.trailSampleAcc = 0.0f;
             p.trail.clear();
             continue;
         }
 
-        float lifeAlpha = std::sin((static_cast<float>(p.age) / p.maxLife) * static_cast<float>(kPi));
-        Color col = windSpeedColor(static_cast<int>(spd), lifeAlpha * 0.85f);
-        if (p.trail.size() >= 2) {
-            r.drawPolyline(p.trail, 2.4f, col, false);
-            r.drawCircle(p.x, p.y, 2.3f, Color::rgba(1, 1, 1, lifeAlpha * 0.95f));
+        float lifeAlpha = std::sin((p.ageSec / p.maxLifeSec) * static_cast<float>(kPi));
+        drawPts.assign(p.trail.begin(), p.trail.end());
+        if (drawPts.empty() || std::hypot(drawPts.back().x - p.x, drawPts.back().y - p.y) > 0.5f) {
+            drawPts.push_back({p.x, p.y});
+        }
+        if (drawPts.size() >= 2) {
+            Color baseCol = windSpeedColor(static_cast<int>(spd), 1.0f);
+            // Soft luminous outer aura + crisp tapered streamline ribbon + glowing head spark
+            r.drawTaperedPolyline(drawPts, 0.8f, 5.2f,
+                                  baseCol.withAlpha(0.0f), baseCol.withAlpha(lifeAlpha * 0.22f));
+            r.drawTaperedPolyline(drawPts, 0.6f, 2.5f,
+                                  baseCol.withAlpha(0.0f), baseCol.withAlpha(lifeAlpha * 0.90f));
+            r.drawCircle(p.x, p.y, 2.2f, Color::rgba(1.0f, 1.0f, 1.0f, lifeAlpha * 0.92f));
         }
     }
 
-    // 3. City Wind Badges (rotated vector arrow + speed + gust pill)
+    // 3. City Wind Badges (rotated vector arrowhead + speed + gust pill)
     bool metric = cfg_.appearance.isMetric();
+    const bool horizon = cfg_.appearance.is2027();
     for (const auto& c : placedCities_) {
-        r.drawCircle(c.sx, c.sy, 6.0f, Color::hex(0x00e5ff, 0.95f), 2.0f, Color::rgba(1, 1, 1, 0.9f));
+        if (horizon && !c.hasWindData) continue;
+        Color spdCol = windSpeedColor(c.windSpeedKmh, 0.95f);
+        r.drawRadialGlow(c.sx, c.sy, 14.0f, 14.0f, spdCol.withAlpha(0.32f), spdCol.withAlpha(0.0f));
+        r.drawCircle(c.sx, c.sy, 6.0f, spdCol, 2.0f, Color::rgba(1, 1, 1, 0.92f));
 
         // City name
         TextStyle nameSt;
         nameSt.font = FontId::InterstateBold;
-        nameSt.size = 25;
+        nameSt.size = horizon ? 28 : 25;
         nameSt.color = Color::rgba(1, 1, 1, 1);
         nameSt.stroke = true;
         nameSt.strokeWidth = 2.0f;
         nameSt.align = c.labelLeft ? TextAlign::Right : TextAlign::Left;
         float tx = c.labelLeft ? (c.sx - 14.0f) : (c.sx + 14.0f);
-        tr.drawText(r, c.name, tx, c.sy - 24.0f, nameSt);
+        tr.drawText(r, c.name, tx, c.sy - (horizon ? 30 : 24), nameSt);
 
         // Wind badge pill below name
         int dispSpd = metric ? c.windSpeedKmh : static_cast<int>(std::llround(c.windSpeedKmh * 0.621371));
         std::string spdTxt = std::to_string(dispSpd) + (metric ? " km/h" : " mph");
-        float badgeW = tr.measureWidth(spdTxt, FontId::InterstateBlackCn, 20) + 34.0f;
+        float badgeW = tr.measureWidth(spdTxt, FontId::InterstateBlackCn, 20) + 36.0f;
         float bx = c.labelLeft ? (c.sx - 14.0f - badgeW) : (c.sx + 14.0f);
+        bool showGust = c.windGustsKmh > c.windSpeedKmh && c.windGustsKmh >= 25;
+        if (horizon && c.labelLeft && showGust) bx -= 90;
         float by = c.sy + 4.0f;
         r.drawRoundedRect(bx, by, badgeW, 26.0f, 6.0f,
-                          Color::rgba8(6, 18, 40, 215), Color::rgba8(10, 28, 58, 215),
-                          1.2f, windSpeedColor(c.windSpeedKmh, 0.75f));
+                          horizon ? Color::hex(0x0b253a, 0.94f) : Color::rgba8(6, 18, 40, 222),
+                          horizon ? Color::hex(0x0b253a, 0.85f) : Color::rgba8(10, 28, 58, 228),
+                          1.2f, windSpeedColor(c.windSpeedKmh, 0.78f));
 
-        // Vector flow arrow inside badge
-        float ax = bx + 13.0f, ay = by + 13.0f;
+        // Crisp directional vector arrowhead inside badge
+        float ax = bx + 14.0f, ay = by + 13.0f;
         float flowAng = static_cast<float>((c.windDirDeg + 180.0) * kPi / 180.0);
-        float dx = std::sin(flowAng) * 7.0f;
-        float dy = -std::cos(flowAng) * 7.0f;
-        r.drawLine(ax - dx, ay - dy, ax + dx, ay + dy, 2.2f, Color::hex(0x00e5ff));
-        r.drawCircle(ax + dx, ay + dy, 2.5f, Color::hex(0x00e5ff));
+        float fx = std::sin(flowAng), fy = -std::cos(flowAng);
+        float rx = -fy, ry = fx;
+        r.drawLine(ax - fx * 6.5f, ay - fy * 6.5f, ax + fx * 3.5f, ay + fy * 3.5f, 2.0f, spdCol);
+        std::vector<Vec2> head = {
+            {ax + fx * 7.5f, ay + fy * 7.5f},
+            {ax + fx * 1.0f + rx * 4.2f, ay + fy * 1.0f + ry * 4.2f},
+            {ax + fx * 1.0f - rx * 4.2f, ay + fy * 1.0f - ry * 4.2f},
+        };
+        r.drawFilledPolygon(head, Color::rgba(1, 1, 1, 0.96f));
 
         TextStyle valSt;
         valSt.font = FontId::InterstateBlackCn;
         valSt.size = 20;
         valSt.color = Color::hex(0xe0f2fe);
         valSt.shadow = false;
-        tr.drawText(r, spdTxt, bx + 26.0f, by + 3.0f, valSt);
+        tr.drawText(r, spdTxt, bx + 28.0f, by + 3.0f, valSt);
 
-        if (c.windGustsKmh > c.windSpeedKmh && c.windGustsKmh >= 25) {
+        if (showGust) {
             int dispG = metric ? c.windGustsKmh : static_cast<int>(std::llround(c.windGustsKmh * 0.621371));
-            std::string gTxt = "RAF " + std::to_string(dispG);
+            std::string gTxt = (horizon ? "Raf. " : "RAF ") + std::to_string(dispG);
             float gw = tr.measureWidth(gTxt, FontId::InterstateBold, 15) + 12.0f;
             r.drawRoundedRect(bx + badgeW + 5.0f, by + 2.0f, gw, 22.0f, 5.0f,
-                              Color::rgba8(153, 27, 27, 220), Color::rgba8(127, 29, 29, 220),
+                              horizon ? Color::hex(0xe11d48) : Color::rgba8(153, 27, 27, 220),
+                              horizon ? Color::hex(0xe11d48, 0.72f) : Color::rgba8(127, 29, 29, 220),
                               1.0f, Color::hex(0xfca5a5, 0.8f));
             TextStyle gs;
             gs.font = FontId::InterstateBold;
             gs.size = 15;
-            gs.color = Color::hex(0xfecaca);
+            gs.color = Color::hex(horizon ? 0xf8fafc : 0xfecaca);
             gs.shadow = false;
             tr.drawText(r, gTxt, bx + badgeW + 11.0f, by + 5.0f, gs);
         }
     }
+}
+
+void RadarEngine::drawWindPanel(GLRenderer& r, TextRenderer& tr, float alpha) const {
+    const Color white = Color::hex(0xf8fafc, alpha);
+    const Color blue = Color::hex(0x38bdf8, alpha);
+    const Color rule = white.mulAlpha(0.22f);
+    const bool metric = cfg_.appearance.isMetric();
+    auto speed = [metric](int kmh) {
+        return std::to_string(metric ? kmh : static_cast<int>(std::lround(kmh * 0.621371)));
+    };
+    const std::string unit = metric ? " km/h" : " mph";
+    auto text = [&](const std::string& value, float x, float y, int size, float width, Color color,
+                    FontId font = FontId::InterstateBold, TextAlign align = TextAlign::Left) {
+        TextStyle st;
+        st.font = font;
+        st.size = tr.fitFontSize(value, font, size, 16, width);
+        st.color = color;
+        st.align = align;
+        st.shadow = false;
+        tr.drawTextEllipsis(r, value, x, y + (size - st.size) * 0.5f, width, st);
+    };
+    // The flow field can use estimated vectors; station rankings must not.
+    std::vector<const PlacedCity*> cities;
+    for (const auto& c : placedCities_) if (c.hasWindData) cities.push_back(&c);
+    auto gust = [](const PlacedCity* c) { return c->windGustsKmh > c->windSpeedKmh ? c->windGustsKmh : 0; };
+    std::stable_sort(cities.begin(), cities.end(), [&](const auto* a, const auto* b) {
+        if (gust(a) != gust(b)) return gust(a) > gust(b);
+        return a->windSpeedKmh > b->windSpeedKmh;
+    });
+    const size_t count = std::min<size_t>(6, cities.size());
+    const float trim = count ? (6 - count) * 51 : 389;
+    constexpr float width = kWindPanelRight - 42;
+    r.drawDropShadow(42, 48, width, 814 - trim, 20, 24, 8, 0.45f * alpha);
+    r.drawRoundedRect(42, 48, width, 814 - trim, 20, Color::hex(0x0b253a, 0.96f * alpha),
+                      Color::hex(0x0b253a, 0.84f * alpha), 2, blue.mulAlpha(0.48f));
+    text("MÉTÉO · EN DIRECT", 66, 71, 24, 360, blue);
+    text("CHAMP DES VENTS", 64, 106, 41, 362, white, FontId::InterstateBlack);
+    text(activeRegion_.displayName, 66, 161, 25, 360, white.mulAlpha(0.82f), FontId::InterstateRegular);
+    r.drawRect(43, 211, width - 2, 2, blue.mulAlpha(0.4f));
+
+    const Color inset = white.mulAlpha(0.075f);
+    std::string summary = "Données de vent indisponibles";
+    if (!cities.empty()) {
+        const auto& peak = *cities.front();
+        const bool hasGust = gust(&peak) > 0;
+        r.drawRoundedRect(62, 236, 366, 366 - trim, 14, inset, inset, 1.5f, rule);
+        text(hasGust ? "RAFALES MAXIMALES" : "VENTS SOUTENUS", 78, 252, 21, 330, blue);
+        summary = (hasGust ? "Rafales jusqu’à " : "Vent jusqu’à ") +
+                  speed(std::max(peak.windGustsKmh, peak.windSpeedKmh)) + unit + " à " + peak.name;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const auto& c = *cities[i];
+        const float y = 297 + 51 * i;
+        if (i) r.drawRect(78, y - 12, 334, 1, rule);
+        std::string value = speed(c.windSpeedKmh) + unit;
+        if (c.windGustsKmh > c.windSpeedKmh) value += " · Raf. " + speed(c.windGustsKmh);
+        float vw = std::min(164.0f, tr.measureWidth(value, FontId::InterstateBold, 19));
+        text(c.name, 78, y, 21, 324 - vw, white, FontId::InterstateRegular);
+        text(value, 412, y + 1, 19, vw, white, FontId::InterstateBold, TextAlign::Right);
+    }
+    const float noteY = 625 - trim;
+    r.drawRoundedRect(62, noteY, 366, 94, 12, inset, inset, 1.5f, rule);
+    r.drawRoundedRect(64, noteY + 5, 5, 84, 2, blue, blue);
+    TextStyle note;
+    note.font = FontId::InterstateRegular;
+    note.size = 22;
+    note.color = white;
+    note.shadow = false;
+    tr.drawTextWrapped(r, summary, 84, noteY + 17, 333, 28, 2, note);
+    const float legendY = noteY + 116;
+    r.drawRect(43, legendY, width - 2, 1, rule);
+    text("ÉCHELLE DES VENTS", 245, legendY + 14, 20, 356, white, FontId::InterstateBold, TextAlign::Center);
+    constexpr int stops[] = {0, 12, 25, 40, 60, 80};
+    for (int i = 0; i < 5; ++i) {
+        Color a = windSpeedColor(stops[i], alpha), b = windSpeedColor(stops[i + 1], alpha);
+        r.drawGradientRect(65 + 72 * i, legendY + 53, 72, 12, a, b, a, b);
+    }
+    text("Calme", 65, legendY + 72, 18, 82, white, FontId::InterstateRegular);
+    text("Modéré", 167, legendY + 72, 18, 82, white, FontId::InterstateRegular);
+    text("Fort", 280, legendY + 72, 18, 60, white, FontId::InterstateRegular);
+    text(speed(80) + "+" + unit, 425, legendY + 72, 18, 90, white, FontId::InterstateRegular, TextAlign::Right);
 }
 
 void RadarEngine::updateAndDrawSnow(GLRenderer& r, TextRenderer& tr, float dtSec, float slideElapsed) {
@@ -746,15 +1099,20 @@ void RadarEngine::updateAndDrawSnow(GLRenderer& r, TextRenderer& tr, float dtSec
         r.drawRadialGlow(c.sx, c.sy, rad, rad, col, col.withAlpha(0.0f));
     }
 
-    // 2. 65 Drifting Snowflakes
-    float step = dtSec * 60.0f;
+    // 2. 85 Framerate-Independent Depth-Layered Drifting Snowflakes
+    dtSec = std::clamp(dtSec, 0.0f, 0.05f);
     for (auto& f : snowFlakes_) {
-        f.y += f.speedY * step;
-        f.x += std::sin(slideElapsed * 1.4f + f.phase) * 0.65f * step;
+        f.y += f.speedY * dtSec;
+        f.x += std::sin(slideElapsed * 1.35f + f.phase) * (f.foreground ? 38.0f : 22.0f) * dtSec;
         if (f.y > GLRenderer::LOGICAL_H) { f.y = 0.0f; f.x = static_cast<float>(std::rand() % GLRenderer::LOGICAL_W); }
         if (f.x < 0) f.x += GLRenderer::LOGICAL_W;
         if (f.x > GLRenderer::LOGICAL_W) f.x -= GLRenderer::LOGICAL_W;
-        r.drawCircle(f.x, f.y, f.size, Color::rgba(0.92f, 0.98f, 1.0f, f.alpha));
+        if (f.foreground) {
+            r.drawRadialGlow(f.x, f.y, f.size * 2.4f, f.size * 2.4f,
+                             Color::rgba(0.88f, 0.97f, 1.0f, f.alpha * 0.55f),
+                             Color::rgba(0.88f, 0.97f, 1.0f, 0.0f));
+        }
+        r.drawCircle(f.x, f.y, f.size, Color::rgba(0.94f, 0.98f, 1.0f, f.alpha));
     }
 
     // 3. Snow depth city badges
@@ -813,15 +1171,26 @@ void RadarEngine::drawAlertPolygons(GLRenderer& r, const TileBounds& b, float ti
     for (const auto& a : activeAlerts_) {
         Color fill = alertThemeColor(a, 0.36f * pulse);
         Color stroke = alertThemeColor(a, 0.95f);
+        Color glow = alertThemeColor(a, 0.30f * pulse);
         for (const auto& ring : a.polygons) {
             std::vector<Vec2> pts;
             pts.reserve(ring.lonLat.size());
+            float cx = 0.0f, cy = 0.0f;
             for (const auto& [lon, lat] : ring.lonLat) {
-                pts.push_back(latLonToScreen(lat, lon, b));
+                Vec2 sp = latLonToScreen(lat, lon, b);
+                cx += sp.x; cy += sp.y;
+                pts.push_back(sp);
             }
             if (pts.size() >= 3) {
+                cx /= static_cast<float>(pts.size());
+                cy /= static_cast<float>(pts.size());
+                // Outer broadcast halo + pulsing radar wave ring from alert epicenter
+                r.drawPolyline(pts, 8.5f, glow, true);
                 r.drawFilledPolygon(pts, fill);
-                r.drawPolyline(pts, 3.5f, stroke, true);
+                r.drawPolyline(pts, 3.2f, stroke, true);
+                float wave = std::fmod(timeSec * 0.55f, 1.0f);
+                float ringRad = 22.0f + wave * 120.0f;
+                r.drawCircle(cx, cy, ringRad, Color::rgba(0,0,0,0), 2.5f, stroke.withAlpha((1.0f - wave) * 0.65f));
             }
         }
     }
@@ -846,10 +1215,20 @@ void RadarEngine::drawCityPins(GLRenderer& r, TextRenderer& tr, float timeSec) {
     }
 }
 
+void RadarEngine::getLoopProgress(int& outIdx, int& outTotal, int64_t& outFrameEpochSec) const {
+    outIdx = lastLoopIdx_;
+    outTotal = lastLoopTotal_;
+    outFrameEpochSec = lastLoopEpochSec_;
+}
+
 void RadarEngine::render(GLRenderer& r, TextRenderer& tr, AssetManager& /*assets*/, float dtSec, float totalTimeSec) {
     if (!active_) return;
     processPendingUploads();
+    dtSec = std::clamp(dtSec, 0.0f, 0.1f);
     slideElapsedSec_ += dtSec;
+    lastLoopIdx_ = 0;
+    lastLoopTotal_ = 0;
+    lastLoopEpochSec_ = 0;
 
     // 1. Basemap
     GLuint baseTex = basemapTextures_[activeRegion_.key];
@@ -866,22 +1245,33 @@ void RadarEngine::render(GLRenderer& r, TextRenderer& tr, AssetManager& /*assets
         std::string lkey = activeRegion_.key + (activeLayer_ == RadarLayerType::Radar ? "_radar" : "_sat");
         auto it = layerFrames_.find(lkey);
         if (it != layerFrames_.end()) {
-            std::vector<GLuint> ready;
-            for (GLuint t : it->second.textures) if (t) ready.push_back(t);
+            std::vector<std::pair<GLuint, int64_t>> ready;
+            for (size_t fi = 0; fi < it->second.textures.size(); ++fi) {
+                if (it->second.textures[fi]) {
+                    int64_t ts = (fi < it->second.timestamps.size()) ? it->second.timestamps[fi] : 0;
+                    ready.emplace_back(it->second.textures[fi], ts);
+                }
+            }
             if (!ready.empty()) {
-                float frameDur = (activeLayer_ == RadarLayerType::Radar) ? 0.24f : 0.26f;
+                float frameDur = (activeLayer_ == RadarLayerType::Radar) ? 0.28f : 0.30f;
                 int n = static_cast<int>(ready.size());
                 bool smooth = cfg_.appearance.smoothRadar && n >= 2;
-                float shX = activeRegion_.isRegional ? 6.0f : 12.0f;
-                float shY = activeRegion_.isRegional ? 4.0f : 8.0f;
+                float shX = activeRegion_.isRegional ? 4.0f : 6.0f;
+                float shY = activeRegion_.isRegional ? 3.0f : 4.0f;
+                lastLoopTotal_ = n;
 
                 if (!smooth || n == 1) {
-                    int idx = static_cast<int>(slideElapsedSec_ / frameDur) % n;
+                    // Add brief dwell on newest radar frame so viewers clearly see current storm position
+                    float totalDur = n * frameDur + frameDur * 1.8f;
+                    float ct = std::fmod(slideElapsedSec_, totalDur);
+                    int idx = std::min(n - 1, static_cast<int>(ct / frameDur));
+                    lastLoopIdx_ = idx;
+                    lastLoopEpochSec_ = ready[idx].second;
                     if (activeLayer_ == RadarLayerType::Radar) {
-                        r.drawTexture(ready[idx], shX, shY, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H,
-                                      Color::rgba(0, 0, 0, 0.85f));
+                        r.drawTexture(ready[idx].first, shX, shY, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H,
+                                      Color::rgba(0, 0, 0, 0.38f));
                     }
-                    r.drawTexture(ready[idx], 0, 0, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H);
+                    r.drawTexture(ready[idx].first, 0, 0, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H);
                 } else {
                     float transPhase = (n - 1) * frameDur;
                     float dwell = frameDur * 2.5f;
@@ -903,21 +1293,25 @@ void RadarEngine::render(GLRenderer& r, TextRenderer& tr, AssetManager& /*assets
                         idxB = 0;
                         alpha = (ct - transPhase - dwell) / wrapDur;
                     }
+                    lastLoopIdx_ = (alpha >= 0.5f) ? idxB : idxA;
+                    lastLoopEpochSec_ = ready[lastLoopIdx_].second;
                     float s = alpha * alpha * (3.0f - 2.0f * alpha);
                     float aA = std::pow(std::cos(s * static_cast<float>(kPi) * 0.5f), 0.7f);
                     float aB = std::pow(std::sin(s * static_cast<float>(kPi) * 0.5f), 0.7f);
 
                     if (activeLayer_ == RadarLayerType::Radar) {
-                        r.drawTexture(ready[idxA], shX, shY, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H, Color::rgba(0,0,0,0.85f * aA));
-                        r.drawTexture(ready[idxB], shX, shY, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H, Color::rgba(0,0,0,0.85f * aB));
+                        r.drawTexture(ready[idxA].first, shX, shY, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H, Color::rgba(0,0,0,0.38f * aA));
+                        r.drawTexture(ready[idxB].first, shX, shY, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H, Color::rgba(0,0,0,0.38f * aB));
                     }
-                    r.drawTexture(ready[idxA], 0, 0, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H, Color::rgba(1,1,1,aA));
-                    r.drawTexture(ready[idxB], 0, 0, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H, Color::rgba(1,1,1,aB));
+                    r.drawTexture(ready[idxA].first, 0, 0, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H, Color::rgba(1,1,1,aA));
+                    r.drawTexture(ready[idxB].first, 0, 0, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H, Color::rgba(1,1,1,aB));
                 }
             }
         }
+        r.drawVignette(0.32f);
         drawCityPins(r, tr, totalTimeSec);
     } else if (activeLayer_ == RadarLayerType::Wind) {
+        r.drawVignette(0.28f);
         updateAndDrawWind(r, tr, dtSec, slideElapsedSec_);
     } else if (activeLayer_ == RadarLayerType::Snow) {
         std::string lkey = activeRegion_.key + "_snow";
@@ -927,10 +1321,12 @@ void RadarEngine::render(GLRenderer& r, TextRenderer& tr, AssetManager& /*assets
             r.drawTexture(it->second.textures[0], 0, 0, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H,
                           Color::rgba(1, 1, 1, fade));
         }
+        r.drawVignette(0.28f);
         updateAndDrawSnow(r, tr, dtSec, slideElapsedSec_);
     } else if (activeLayer_ == RadarLayerType::AlertMap) {
         drawQuebecBoundary(r, activeBounds_, 1.0f);
         drawAlertPolygons(r, activeBounds_, totalTimeSec);
+        r.drawVignette(0.34f);
         // Atmospheric top dark gradient (0..240px)
         r.drawGradientRect(0, 0, GLRenderer::LOGICAL_W, 240.0f,
                            Color::rgba8(3, 10, 22, 230), Color::rgba8(3, 10, 22, 230),

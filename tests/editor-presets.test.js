@@ -29,6 +29,16 @@ test('normalizes legacy configuration and excludes credentials from portable pre
     assert.ok(!JSON.stringify(preset).includes('keep-on-server'));
     assert.doesNotThrow(() => Model.validate(preset));
 });
+test('publishes Horizon with the existing HD icons and restores the legacy graphics package', t => {
+    const { store, preset } = fixture(t);
+    preset.config.appearanceSettings.graphicsPackage = 2027;
+    store.apply(store.save(preset).id);
+    const { appearanceSettings } = store.broadcast();
+    assert.equal(appearanceSettings.graphicsPackage, 2027);
+    assert.equal(appearanceSettings.iconSet, '2026');
+    store.apply(null);
+    assert.equal(store.broadcast().graphicsPackage, 2009);
+});
 test('atomically saves, reloads and copies presets without publishing', t => {
     const { directory, store, preset } = fixture(t);
     const first = store.save(preset);

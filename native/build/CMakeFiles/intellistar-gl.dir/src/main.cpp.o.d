@@ -439,8 +439,8 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: \
  /usr/include/SDL2/SDL_render.h /usr/include/SDL2/SDL_shape.h \
  /usr/include/SDL2/SDL_system.h /usr/include/SDL2/SDL_timer.h \
  /usr/include/SDL2/SDL_version.h /usr/include/SDL2/SDL_locale.h \
- /usr/include/SDL2/SDL_misc.h /usr/include/c++/15.2.0/deque \
- /usr/include/c++/15.2.0/bits/stl_deque.h \
+ /usr/include/SDL2/SDL_misc.h /usr/include/c++/15.2.0/condition_variable \
+ /usr/include/c++/15.2.0/deque /usr/include/c++/15.2.0/bits/stl_deque.h \
  /usr/include/c++/15.2.0/bits/deque.tcc \
  /home/deck/intellistar-cpp/native/src/http_client.hpp \
  /home/deck/intellistar-cpp/native/src/radar_engine.hpp \
@@ -461,6 +461,8 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: \
  /usr/include/freetype2/freetype/ftmoderr.h \
  /usr/include/freetype2/freetype/fterrdef.h \
  /home/deck/intellistar-cpp/native/src/slide_engine.hpp \
+ /usr/include/c++/15.2.0/unordered_set \
+ /usr/include/c++/15.2.0/bits/unordered_set.h \
  /usr/include/c++/15.2.0/chrono /usr/include/c++/15.2.0/bits/stl_algo.h \
  /usr/include/c++/15.2.0/bits/algorithmfwd.h \
  /usr/include/c++/15.2.0/bits/stl_heap.h \

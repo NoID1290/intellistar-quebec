@@ -164,9 +164,207 @@ const char* kBlitFS = R"GLSL(
 #version 330 core
 in vec2 vUV;
 uniform sampler2D uTex;
+uniform int uFlipY;
 out vec4 FragColor;
 void main() {
-    FragColor = texture(uTex, vec2(vUV.x, 1.0 - vUV.y));
+    vec2 uv = (uFlipY != 0) ? vec2(vUV.x, vUV.y) : vec2(vUV.x, 1.0 - vUV.y);
+    vec4 col = texture(uTex, uv);
+    // Subtle studio filmic vignette at extreme frame corners (~6% edge depth)
+    vec2 centered = (uv - 0.5) * vec2(1.12, 1.0);
+    float vig = 1.0 - smoothstep(0.58, 1.08, length(centered)) * 0.08;
+    FragColor = vec4(col.rgb * vig, col.a);
+}
+)GLSL";
+
+// Broadcast 2026 Sapphire Glass Overlay Shader:
+// Single-pass Fresnel top bevel, diagonal satin specular sweep, breathing perimeter glow,
+// and traveling perimeter corner glint (all clipped cleanly to exact rounded box SDF).
+const char* kGlassFS = R"GLSL(
+#version 330 core
+in vec2 vLocalPx;
+uniform vec2 uSize;
+uniform float uRadius;
+uniform float uTime;
+uniform float uAlpha;
+uniform int uSevere;
+out vec4 FragColor;
+
+float roundedBoxSDF(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + vec2(r);
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+void main() {
+    vec2 halfSize = uSize * 0.5;
+    float r = min(uRadius, min(halfSize.x, halfSize.y));
+    vec2 rel = vLocalPx - halfSize;
+    float d = roundedBoxSDF(rel, halfSize, r);
+    float inside = 1.0 - smoothstep(-0.75, 0.75, d);
+    if (inside < 0.002) discard;
+
+    vec2 uv = vLocalPx / max(uSize, vec2(1.0));
+    vec3 accent = (uSevere != 0) ? vec3(1.0, 0.28, 0.28) : vec3(0.18, 0.88, 1.0);
+    vec3 warmWhite = vec3(0.94, 0.98, 1.0);
+
+    vec3 outRgb = vec3(0.0);
+    float outA = 0.0;
+
+    // 1. Subtle inner top Fresnel glass highlight (top 18% fades out cleanly)
+    float topGrad = pow(clamp(1.0 - uv.y / 0.16, 0.0, 1.0), 2.4);
+    float topRim = smoothstep(-2.4, -0.3, d) * clamp(1.0 - uv.y * 5.0, 0.0, 1.0);
+    outRgb += mix(accent, warmWhite, 0.65) * (topGrad * 0.055 + topRim * 0.32);
+    outA = max(outA, topGrad * 0.055 + topRim * 0.32);
+
+    // 2. Sleek diagonal satin sheen sweep across the entire glass panel (8.5s period)
+    float cycle = fract(uTime / 8.5);
+    float sweepPos = -0.35 + cycle * 1.95;
+    float diag = uv.x * 0.78 + uv.y * 0.22;
+    float sheen = exp(-pow((diag - sweepPos) / 0.075, 2.0));
+    float sheenCore = exp(-pow((diag - sweepPos) / 0.022, 2.0));
+    float sheenMask = smoothstep(0.0, 0.12, cycle) * (1.0 - smoothstep(0.82, 1.0, cycle));
+    float sheenVal = (sheen * 0.042 + sheenCore * 0.032) * sheenMask;
+    outRgb += mix(accent, vec3(1.0), 0.75) * sheenVal;
+    outA = max(outA, sheenVal * 1.35);
+
+    // 3. Breathing outer rim + traveling specular edge highlight around perimeter
+    float pulse = 0.5 + 0.5 * sin(uTime * (uSevere != 0 ? 2.6 : 1.15));
+    float borderBand = (1.0 - smoothstep(0.0, 1.8, abs(d + 1.1)));
+    float baseBorderA = (uSevere != 0 ? (0.34 + 0.38 * pulse) : (0.18 + 0.22 * pulse));
+
+    // Traveling glint along top edge
+    float edgeCycle = fract(uTime / 5.5);
+    float eased = (edgeCycle < 0.5)
+        ? 4.0 * edgeCycle * edgeCycle * edgeCycle
+        : 1.0 - pow(-2.0 * edgeCycle + 2.0, 3.0) * 0.5;
+    float glintX = -0.25 + 1.50 * eased;
+    float topGlint = exp(-pow((uv.x - glintX) / 0.13, 2.0)) * clamp(1.0 - uv.y * 10.0, 0.0, 1.0);
+    // Subtle opposite-phase bottom rim glint
+    float botGlint = exp(-pow((uv.x - (1.0 - glintX)) / 0.16, 2.0)) * clamp((uv.y - 0.88) * 10.0, 0.0, 1.0) * 0.55;
+
+    float rimStrength = borderBand * (baseBorderA + topGlint * 0.72 + botGlint * 0.35);
+    vec3 rimColor = mix(accent, vec3(1.0), clamp(topGlint * 0.85, 0.0, 1.0));
+    outRgb += rimColor * rimStrength;
+    outA = max(outA, rimStrength);
+
+    // 4. Ultra-subtle bottom edge dark inner grounding (adds physical glass thickness)
+    float botDepth = smoothstep(-2.0, 0.0, d) * clamp((uv.y - 0.90) * 10.0, 0.0, 1.0) * 0.12;
+    outA = clamp((outA + botDepth) * inside * uAlpha, 0.0, 1.0);
+    if (outA < 0.002) discard;
+    FragColor = vec4(clamp(outRgb / max(outA / (inside * uAlpha), 0.001), 0.0, 1.0), outA);
+}
+)GLSL";
+
+// Soft SDF Drop Shadow Shader for floating broadcast glass panels
+const char* kShadowFS = R"GLSL(
+#version 330 core
+in vec2 vLocalPx;
+uniform vec2 uSize;      // total quad size including spread padding
+uniform vec2 uBoxSize;   // inner box w, h
+uniform float uRadius;
+uniform float uSpread;
+uniform float uAlpha;
+out vec4 FragColor;
+
+float roundedBoxSDF(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + vec2(r);
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+void main() {
+    vec2 p = vLocalPx - uSize * 0.5;
+    vec2 halfBox = uBoxSize * 0.5;
+    float r = min(uRadius, min(halfBox.x, halfBox.y));
+    float d = roundedBoxSDF(p, halfBox, r);
+    // Smooth Gaussian-like falloff outside box, soft fade inside so transparent boxes stay clean
+    float sigma = max(uSpread * 0.45, 2.0);
+    float falloff = (d <= 0.0) ? 0.55 : exp(-(d * d) / (2.0 * sigma * sigma));
+    float a = falloff * uAlpha;
+    if (a < 0.002) discard;
+    FragColor = vec4(0.01, 0.04, 0.10, a);
+}
+)GLSL";
+
+// Live Broadcast Atmospheric Studio Backdrop Shader
+// Layered softly over domestic.png to give subtle volumetric depth, drifting light shafts,
+// and live weather-reactive color temperature without altering layout or text contrast.
+const char* kBackdropFS = R"GLSL(
+#version 330 core
+in vec2 vUV;
+uniform float uTime;
+uniform int uMood;   // 0=Clear/Sun, 1=Default/Cloud, 2=Rain, 3=Snow, 4=Severe
+uniform float uAlpha;
+out vec4 FragColor;
+
+void main() {
+    vec2 uv = vUV;
+    float t = uTime;
+
+    // Color palette per live weather mood
+    vec3 colA, colB;
+    if (uMood == 0) {
+        // Clear / Sunny: deep broadcast sapphire + subtle warm amber-gold upper light
+        colA = vec3(0.08, 0.65, 1.00);
+        colB = vec3(1.00, 0.78, 0.30);
+    } else if (uMood == 2) {
+        // Rain / Overcast: rich studio teal + cool storm blue
+        colA = vec3(0.00, 0.72, 0.90);
+        colB = vec3(0.22, 0.46, 0.95);
+    } else if (uMood == 3) {
+        // Snow / Winter: crisp glacial cyan + frost white-violet
+        colA = vec3(0.20, 0.85, 1.00);
+        colB = vec3(0.68, 0.84, 1.00);
+    } else if (uMood == 4) {
+        // Severe / Bulletin: broadcast crimson + deep ruby pulse
+        colA = vec3(0.95, 0.18, 0.22);
+        colB = vec3(0.75, 0.10, 0.32);
+    } else {
+        // Default 2026 Sapphire broadcast aura
+        colA = vec3(0.00, 0.78, 1.00);
+        colB = vec3(0.18, 0.48, 1.00);
+    }
+
+    // 1. Slow volumetric aurora wave across upper third
+    float w1 = sin(uv.x * 3.8 + t * 0.22 + sin(uv.y * 2.4 - t * 0.14)) * 0.5 + 0.5;
+    float w2 = sin(uv.x * 6.2 - t * 0.18 + uv.y * 3.1) * 0.5 + 0.5;
+    float auroraBand = exp(-pow((uv.y - 0.22 - 0.06 * sin(uv.x * 3.0 + t * 0.16)) / 0.26, 2.0));
+    float aurora = auroraBand * (0.55 * w1 + 0.45 * w2);
+
+    // 2. Soft diagonal studio light shafts drifting slowly
+    float shaftCoord = uv.x * 2.8 + uv.y * 0.95 - t * 0.055;
+    float shafts = pow(0.5 + 0.5 * sin(shaftCoord * 3.14159), 4.0) * (1.0 - uv.y * 0.85);
+    float shafts2 = pow(0.5 + 0.5 * sin((uv.x * 4.4 + uv.y * 1.15 + t * 0.038) * 3.14159), 5.0) * (1.0 - uv.y * 0.9);
+
+    // 3. Drifting atmospheric glow orb (top-right / top-left gentle motion)
+    vec2 orb1 = vec2(0.50 + 0.24 * sin(t * 0.13), 0.22 + 0.06 * cos(t * 0.17));
+    vec2 orb2 = vec2(0.22 + 0.16 * cos(t * 0.11), 0.72 + 0.08 * sin(t * 0.15));
+    float d1 = exp(-dot((uv - orb1) * vec2(1.4, 1.0), (uv - orb1) * vec2(1.4, 1.0)) * 5.2);
+    float d2 = exp(-dot((uv - orb2) * vec2(1.5, 1.0), (uv - orb2) * vec2(1.5, 1.0)) * 6.5);
+
+    // 4. Crisp architectural broadcast horizon shimmer near header line
+    float headerGlow = exp(-pow((uv.y - 0.145) / 0.045, 2.0)) * (0.55 + 0.45 * sin(uv.x * 2.4 - t * 0.35));
+
+    vec3 rgb = colA * (aurora * 0.52 + shafts * 0.20 + d1 * 0.45 + headerGlow * 0.28)
+             + colB * (shafts2 * 0.18 + d2 * 0.36 + (uMood == 0 ? d1 * 0.35 : 0.0));
+
+    float intensity = (uMood == 4 ? 0.18 : 0.135) * uAlpha;
+    float outA = clamp(length(rgb) * intensity, 0.0, 0.24 * uAlpha);
+    if (outA < 0.002) discard;
+    FragColor = vec4(clamp(rgb, 0.0, 1.0), outA);
+}
+)GLSL";
+
+// Soft Map / Broadcast Edge Vignette Shader
+const char* kVignetteFS = R"GLSL(
+#version 330 core
+in vec2 vUV;
+uniform float uStrength;
+out vec4 FragColor;
+void main() {
+    vec2 p = (vUV - 0.5) * 2.0;
+    float r = length(p * vec2(0.95, 1.05));
+    float v = smoothstep(0.55, 1.38, r) * uStrength;
+    if (v < 0.002) discard;
+    FragColor = vec4(0.01, 0.03, 0.08, clamp(v, 0.0, 0.75));
 }
 )GLSL";
 
@@ -220,7 +418,12 @@ bool GLRenderer::createShaders() {
     progRadial_ = compileProgram(kQuadVS, kRadialFS);
     progColor_ = compileProgram(kColorVS, kColorFS);
     progBlit_ = compileProgram(kBlitVS, kBlitFS);
-    return progTex_ && progGlyph_ && progRounded_ && progRadial_ && progColor_ && progBlit_;
+    progGlass_ = compileProgram(kQuadVS, kGlassFS);
+    progShadow_ = compileProgram(kQuadVS, kShadowFS);
+    progBackdrop_ = compileProgram(kQuadVS, kBackdropFS);
+    progVignette_ = compileProgram(kQuadVS, kVignetteFS);
+    return progTex_ && progGlyph_ && progRounded_ && progRadial_ && progColor_ && progBlit_ &&
+           progGlass_ && progShadow_ && progBackdrop_ && progVignette_;
 }
 
 bool GLRenderer::createFBO(int w, int h) {
@@ -323,6 +526,10 @@ void GLRenderer::shutdown() {
     delProg(progRadial_);
     delProg(progColor_);
     delProg(progBlit_);
+    delProg(progGlass_);
+    delProg(progShadow_);
+    delProg(progBackdrop_);
+    delProg(progVignette_);
     if (quadVbo_) { glDeleteBuffers(1, &quadVbo_); quadVbo_ = 0; }
     if (quadVao_) { glDeleteVertexArrays(1, &quadVao_); quadVao_ = 0; }
     if (dynVbo_) { glDeleteBuffers(1, &dynVbo_); dynVbo_ = 0; }
@@ -354,7 +561,7 @@ void GLRenderer::beginFrame(Color clearColor) {
     glClear(GL_COLOR_BUFFER_BIT);
 }
 
-void GLRenderer::endFrame(bool blitToScreen) {
+void GLRenderer::endFrame(bool blitToScreen, bool flipForReadback) {
     glDisable(GL_SCISSOR_TEST);
 
     // 1. Always render exact 16:9 aspect-ratio stretched output into outFbo_ (outW_ x outH_)
@@ -383,6 +590,9 @@ void GLRenderer::endFrame(bool blitToScreen) {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, fboColorTex_);
     glUniform1i(glGetUniformLocation(progBlit_, "uTex"), 0);
+    bool doFlip = flipForReadback && !blitToScreen;
+    lastOutputFlipped_ = doFlip;
+    glUniform1i(glGetUniformLocation(progBlit_, "uFlipY"), doFlip ? 1 : 0);
     glBindVertexArray(quadVao_);
     glDrawArrays(GL_TRIANGLES, 0, 6);
     glBindVertexArray(0);
@@ -406,15 +616,17 @@ bool GLRenderer::readbackRGBA(std::vector<uint8_t>& outRgba, int& outW, int& out
     glReadPixels(0, 0, outW, outH, GL_RGBA, GL_UNSIGNED_BYTE, outRgba.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    // Flip vertically (OpenGL bottom-up -> top-down PNG/NDI/FFmpeg)
-    const size_t stride = static_cast<size_t>(outW) * 4;
-    std::vector<uint8_t> row(stride);
-    for (int y = 0; y < outH / 2; ++y) {
-        uint8_t* a = outRgba.data() + y * stride;
-        uint8_t* b = outRgba.data() + (outH - 1 - y) * stride;
-        std::memcpy(row.data(), a, stride);
-        std::memcpy(a, b, stride);
-        std::memcpy(b, row.data(), stride);
+    // If GPU already flipped outFbo_ for readback, rows are already top-down (zero CPU memcpy!)
+    if (!lastOutputFlipped_) {
+        const size_t stride = static_cast<size_t>(outW) * 4;
+        std::vector<uint8_t> row(stride);
+        for (int y = 0; y < outH / 2; ++y) {
+            uint8_t* a = outRgba.data() + y * stride;
+            uint8_t* b = outRgba.data() + (outH - 1 - y) * stride;
+            std::memcpy(row.data(), a, stride);
+            std::memcpy(a, b, stride);
+            std::memcpy(b, row.data(), stride);
+        }
     }
     return true;
 }
@@ -529,31 +741,69 @@ void GLRenderer::drawRoundedRect(float x, float y, float w, float h, float radiu
     glBindVertexArray(0);
 }
 
+void GLRenderer::drawDropShadow(float x, float y, float w, float h, float radius,
+                                float spread, float offsetY, float alpha) {
+    if (w <= 0 || h <= 0 || alpha <= 0.005f) return;
+    float pad = spread;
+    float qx = x - pad;
+    float qy = y - pad + offsetY;
+    float qw = w + pad * 2.0f;
+    float qh = h + pad * 2.0f;
+    glUseProgram(progShadow_);
+    glUniform2f(glGetUniformLocation(progShadow_, "uLogicalSize"), (float)LOGICAL_W, (float)LOGICAL_H);
+    glUniform4f(glGetUniformLocation(progShadow_, "uRect"), qx, qy, qw, qh);
+    glUniform4f(glGetUniformLocation(progShadow_, "uUV"), 0, 0, 1, 1);
+    glUniform2f(glGetUniformLocation(progShadow_, "uSize"), qw, qh);
+    glUniform2f(glGetUniformLocation(progShadow_, "uBoxSize"), w, h);
+    glUniform1f(glGetUniformLocation(progShadow_, "uRadius"), radius);
+    glUniform1f(glGetUniformLocation(progShadow_, "uSpread"), spread);
+    glUniform1f(glGetUniformLocation(progShadow_, "uAlpha"), alpha);
+    glBindVertexArray(quadVao_);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindVertexArray(0);
+}
+
 void GLRenderer::drawGlassOverlay(float x, float y, float w, float h, float radius,
                                   float timeSec, float alpha, bool severe) {
-    if (alpha <= 0.01f) return;
-    // Breathing perimeter border glow (boxPerimeterGlow / severeBoxPulse)
-    float pulse = 0.5f + 0.5f * std::sin(timeSec * (severe ? 2.5f : 1.05f));
-    Color borderCol = severe
-        ? Color::rgba(1.0f, 0.25f, 0.25f, (0.35f + 0.45f * pulse) * alpha)
-        : Color::rgba(0.0f, 0.88f, 1.0f, (0.20f + 0.28f * pulse) * alpha);
-    drawRoundedRect(x, y, w, h, radius, Color::rgba(0,0,0,0), Color::rgba(0,0,0,0),
-                    2.0f, borderCol);
+    if (w <= 0 || h <= 0 || alpha <= 0.01f) return;
+    glUseProgram(progGlass_);
+    glUniform2f(glGetUniformLocation(progGlass_, "uLogicalSize"), (float)LOGICAL_W, (float)LOGICAL_H);
+    glUniform4f(glGetUniformLocation(progGlass_, "uRect"), x, y, w, h);
+    glUniform4f(glGetUniformLocation(progGlass_, "uUV"), 0, 0, 1, 1);
+    glUniform2f(glGetUniformLocation(progGlass_, "uSize"), w, h);
+    glUniform1f(glGetUniformLocation(progGlass_, "uRadius"), radius);
+    glUniform1f(glGetUniformLocation(progGlass_, "uTime"), timeSec);
+    glUniform1f(glGetUniformLocation(progGlass_, "uAlpha"), alpha);
+    glUniform1i(glGetUniformLocation(progGlass_, "uSevere"), severe ? 1 : 0);
+    glBindVertexArray(quadVao_);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindVertexArray(0);
+}
 
-    // Traveling specular beam along top edge (borderShineSweep 6s cycle)
-    float cycle = std::fmod(timeSec, 6.0f) / 6.0f;
-    // Cubic ease-in-out
-    float eased = cycle < 0.5f ? 4.0f * cycle * cycle * cycle
-                               : 1.0f - std::pow(-2.0f * cycle + 2.0f, 3.0f) / 2.0f;
-    float beamW = w * 0.40f;
-    float beamX = x + (-0.45f + 1.60f * eased) * w;
+void GLRenderer::drawBroadcastBackdrop(float timeSec, int weatherMood, float alpha) {
+    if (alpha <= 0.005f) return;
+    glUseProgram(progBackdrop_);
+    glUniform2f(glGetUniformLocation(progBackdrop_, "uLogicalSize"), (float)LOGICAL_W, (float)LOGICAL_H);
+    glUniform4f(glGetUniformLocation(progBackdrop_, "uRect"), 0.0f, 0.0f, (float)LOGICAL_W, (float)LOGICAL_H);
+    glUniform4f(glGetUniformLocation(progBackdrop_, "uUV"), 0, 0, 1, 1);
+    glUniform1f(glGetUniformLocation(progBackdrop_, "uTime"), timeSec);
+    glUniform1i(glGetUniformLocation(progBackdrop_, "uMood"), weatherMood);
+    glUniform1f(glGetUniformLocation(progBackdrop_, "uAlpha"), alpha);
+    glBindVertexArray(quadVao_);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindVertexArray(0);
+}
 
-    pushClip(x + 2, y, w - 4, 6.0f);
-    Color edge0 = Color::rgba(severe ? 1.0f : 0.0f, severe ? 0.3f : 0.85f, severe ? 0.3f : 1.0f, 0.0f);
-    Color mid   = Color::rgba(1.0f, 1.0f, 1.0f, 0.85f * alpha);
-    drawGradientRect(beamX, y, beamW * 0.5f, 3.5f, edge0, mid, edge0, mid);
-    drawGradientRect(beamX + beamW * 0.5f, y, beamW * 0.5f, 3.5f, mid, edge0, mid, edge0);
-    popClip();
+void GLRenderer::drawVignette(float strength) {
+    if (strength <= 0.005f) return;
+    glUseProgram(progVignette_);
+    glUniform2f(glGetUniformLocation(progVignette_, "uLogicalSize"), (float)LOGICAL_W, (float)LOGICAL_H);
+    glUniform4f(glGetUniformLocation(progVignette_, "uRect"), 0.0f, 0.0f, (float)LOGICAL_W, (float)LOGICAL_H);
+    glUniform4f(glGetUniformLocation(progVignette_, "uUV"), 0, 0, 1, 1);
+    glUniform1f(glGetUniformLocation(progVignette_, "uStrength"), strength);
+    glBindVertexArray(quadVao_);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindVertexArray(0);
 }
 
 void GLRenderer::drawRadialGlow(float cx, float cy, float rx, float ry, Color innerColor, Color outerColor) {
@@ -661,6 +911,62 @@ void GLRenderer::drawPolyline(const std::vector<Vec2>& pts, float width, Color c
         push(a.x + nx, a.y + ny);
         push(b.x - nx, b.y - ny);
         push(a.x - nx, a.y - ny);
+    }
+    if (verts.empty()) return;
+    glUseProgram(progColor_);
+    glUniform2f(glGetUniformLocation(progColor_, "uLogicalSize"), (float)LOGICAL_W, (float)LOGICAL_H);
+    glBindVertexArray(dynVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, dynVbo_);
+    glBufferData(GL_ARRAY_BUFFER, verts.size() * sizeof(float), verts.data(), GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(verts.size() / 6));
+    glBindVertexArray(0);
+}
+
+void GLRenderer::drawTaperedPolyline(const std::vector<Vec2>& pts, float tailWidth, float headWidth,
+                                     Color tailColor, Color headColor) {
+    if (pts.size() < 2) return;
+    const size_t n = pts.size();
+    const size_t segs = n - 1;
+    std::vector<float> verts;
+    verts.reserve(segs * 36);
+
+    auto lerpCol = [](const Color& a, const Color& b, float t) -> Color {
+        return {
+            a.r + (b.r - a.r) * t,
+            a.g + (b.g - a.g) * t,
+            a.b + (b.b - a.b) * t,
+            a.a + (b.a - a.a) * t
+        };
+    };
+
+    for (size_t i = 0; i < segs; ++i) {
+        Vec2 a = pts[i];
+        Vec2 b = pts[i + 1];
+        float dx = b.x - a.x;
+        float dy = b.y - a.y;
+        float len = std::hypot(dx, dy);
+        if (len < 0.001f) continue;
+
+        float t0 = static_cast<float>(i) / static_cast<float>(segs);
+        float t1 = static_cast<float>(i + 1) / static_cast<float>(segs);
+        float w0 = (tailWidth + (headWidth - tailWidth) * t0) * 0.5f;
+        float w1 = (tailWidth + (headWidth - tailWidth) * t1) * 0.5f;
+        Color c0 = lerpCol(tailColor, headColor, t0);
+        Color c1 = lerpCol(tailColor, headColor, t1);
+
+        float nx = -dy / len;
+        float ny =  dx / len;
+        auto push = [&](float px, float py, const Color& c) {
+            verts.push_back(px); verts.push_back(py);
+            verts.push_back(c.r); verts.push_back(c.g);
+            verts.push_back(c.b); verts.push_back(c.a);
+        };
+        push(a.x + nx * w0, a.y + ny * w0, c0);
+        push(b.x + nx * w1, b.y + ny * w1, c1);
+        push(b.x - nx * w1, b.y - ny * w1, c1);
+        push(a.x + nx * w0, a.y + ny * w0, c0);
+        push(b.x - nx * w1, b.y - ny * w1, c1);
+        push(a.x - nx * w0, a.y - ny * w0, c0);
     }
     if (verts.empty()) return;
     glUseProgram(progColor_);

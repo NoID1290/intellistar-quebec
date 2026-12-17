@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": 1797368606154,
+  "revision": 1797368606155,
   "activeId": "8cf37b15-1a72-40bc-ac8b-74db367c7235",
   "applied": {
     "schemaVersion": 1,
@@ -18,7 +18,7 @@
         "ldlVisible": true,
         "smoothRadar": false,
         "startupTime": 4000,
-        "graphicsPackage": 2026,
+        "graphicsPackage": 2027,
         "units": "metric",
         "vocalLanguage": "fr",
         "version": "1.2"

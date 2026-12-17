@@ -273,17 +273,17 @@ while true; do
       "${HLS_OUTPUT_FLAGS[@]}" || true
   elif [[ "${USE_BRIDGE}" == "true" ]]; then
     echo "[Pi-HLS] Connecting bridge to NDI source '${NDI_SOURCE}'${BROADCASTER_IP:+ on IP ${BROADCASTER_IP}}..."
-    "${APP_DIR}/bin/ndi-bridge" --recv --source "${NDI_SOURCE}" ${BROADCASTER_IP:+--ip "$BROADCASTER_IP"} --audio-port 18890 | \
+    "${APP_DIR}/bin/ndi-bridge" --recv --source "${NDI_SOURCE}" ${BROADCASTER_IP:+--ip "$BROADCASTER_IP"} --fps-n 30 --fps-d 1 --audio-port 18890 | \
       "$FFMPEG_BIN" \
         -hide_banner \
         -loglevel warning \
         -stats \
         -thread_queue_size 2048 \
         -f rawvideo -pix_fmt uyvy422 -s 1280x720 -r 30 -i - \
-        -f s16le -ar 48000 -ac 2 -i udp://127.0.0.1:18890 \
         -thread_queue_size 2048 \
         -probesize 32768 -analyzeduration 500000 \
-        -f s16le -ar 48000 -ac 2 -i "udp://127.0.0.1:18890?overrun_nonfatal=1&fifo_size=1000000" \
+        -f s16le -ar 48000 -ac 2 -i "udp://127.0.0.1:18890?overrun_nonfatal=1&fifo_size=2000000" \
+        -map 0:v:0 -map 1:a:0 \
         "${ENCODER_FLAGS[@]}" \
         "${HLS_OUTPUT_FLAGS[@]}" || true
   else

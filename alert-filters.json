@@ -1,11 +1,3 @@
 {
-  "rules": [
-    {
-      "id": "r1797366984842259",
-      "mode": "type-timed",
-      "createdAt": 1797366984842,
-      "type": "bulletin météorologique spécial",
-      "until": 1797388584842
-    }
-  ]
+  "rules": []
 }

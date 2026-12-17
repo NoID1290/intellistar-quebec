@@ -72,9 +72,14 @@ void AppConfig::applyJson(const json::Value& root) {
     }
     if (root.has("vocallocal")) audio.vocallocal = root.get("vocallocal").asBool(true);
     if (root.has("units")) appearance.units = root.get("units").asString("metric");
-    if (root.has("graphicsPackage")) appearance.graphicsPackage = root.get("graphicsPackage").asInt(2026);
+    if (root.has("graphicsPackage")) appearance.graphicsPackage = root.get("graphicsPackage").asInt(appearance.graphicsPackage);
     if (root.has("iconSet")) appearance.iconSet = root.get("iconSet").asString("2026");
     if (root.has("ldlType")) appearance.ldlType = root.get("ldlType").asString("observations");
+    if (root.has("circulationVisible")) appearance.circulationVisible = root.get("circulationVisible").asBool(true);
+    if (root.has("circulationFeedUrl")) {
+        std::string url = root.get("circulationFeedUrl").asString();
+        if (!url.empty()) appearance.circulationFeedUrl = url;
+    }
 
     // appearanceSettings
     if (root.has("appearanceSettings") && root.get("appearanceSettings").isObject()) {
@@ -89,9 +94,14 @@ void AppConfig::applyJson(const json::Value& root) {
         if (a.has("iconSet")) appearance.iconSet = a.get("iconSet").asString("2026");
         if (a.has("ldlType")) appearance.ldlType = a.get("ldlType").asString("observations");
         if (a.has("ldlVisible")) appearance.ldlVisible = a.get("ldlVisible").asBool(true);
+        if (a.has("circulationVisible")) appearance.circulationVisible = a.get("circulationVisible").asBool(true);
+        if (a.has("circulationFeedUrl")) {
+            std::string url = a.get("circulationFeedUrl").asString();
+            if (!url.empty()) appearance.circulationFeedUrl = url;
+        }
         if (a.has("smoothRadar")) appearance.smoothRadar = a.get("smoothRadar").asBool(false);
         if (a.has("startupTime")) appearance.startupTimeMs = a.get("startupTime").asInt(4000);
-        if (a.has("graphicsPackage")) appearance.graphicsPackage = a.get("graphicsPackage").asInt(2026);
+        if (a.has("graphicsPackage")) appearance.graphicsPackage = a.get("graphicsPackage").asInt(appearance.graphicsPackage);
         if (a.has("units")) appearance.units = a.get("units").asString("metric");
         if (a.has("vocalLanguage")) appearance.vocalLanguage = a.get("vocalLanguage").asString("fr");
         if (a.has("version")) appearance.version = a.get("version").asString("1.2");

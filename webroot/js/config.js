@@ -11,7 +11,7 @@ var appearanceSettings = {
     ldlVisible: true, // Studio: show the lower display line during broadcast.
     smoothRadar: false, // Smooth frame interpolation for local Doppler and cloud animations
     startupTime: 4000, //How long you want to wait for it to start up.
-    graphicsPackage: 2026, //the package for graphics: 2007, 2008, 2009, 2010, or 2026 (Modern HD broadcast remaster with sapphire glass and 1080p assets).
+    graphicsPackage: 2027, // 2027 Horizon, 2026 Sapphire Glass or Classic 2007–2010
     units: "metric", // "auto" (metric for Canada, imperial for US), "metric", or "imperial"
     vocalLanguage: "fr",
     version: "1.2"

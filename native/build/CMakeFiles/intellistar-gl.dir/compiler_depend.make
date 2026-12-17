@@ -714,6 +714,7 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/algorithm \
   /usr/include/c++/15.2.0/array \
   /usr/include/c++/15.2.0/atomic \
+  /usr/include/c++/15.2.0/backward/auto_ptr.h \
   /usr/include/c++/15.2.0/backward/binders.h \
   /usr/include/c++/15.2.0/bit \
   /usr/include/c++/15.2.0/bits/algorithmfwd.h \
@@ -790,6 +791,7 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/bits/ranges_algobase.h \
   /usr/include/c++/15.2.0/bits/ranges_base.h \
   /usr/include/c++/15.2.0/bits/ranges_cmp.h \
+  /usr/include/c++/15.2.0/bits/ranges_uninitialized.h \
   /usr/include/c++/15.2.0/bits/ranges_util.h \
   /usr/include/c++/15.2.0/bits/refwrap.h \
   /usr/include/c++/15.2.0/bits/regex.h \
@@ -807,6 +809,7 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/bits/requires_hosted.h \
   /usr/include/c++/15.2.0/bits/semaphore_base.h \
   /usr/include/c++/15.2.0/bits/shared_ptr.h \
+  /usr/include/c++/15.2.0/bits/shared_ptr_atomic.h \
   /usr/include/c++/15.2.0/bits/shared_ptr_base.h \
   /usr/include/c++/15.2.0/bits/specfun.h \
   /usr/include/c++/15.2.0/bits/sstream.tcc \
@@ -828,6 +831,7 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/bits/stl_multimap.h \
   /usr/include/c++/15.2.0/bits/stl_numeric.h \
   /usr/include/c++/15.2.0/bits/stl_pair.h \
+  /usr/include/c++/15.2.0/bits/stl_raw_storage_iter.h \
   /usr/include/c++/15.2.0/bits/stl_stack.h \
   /usr/include/c++/15.2.0/bits/stl_tempbuf.h \
   /usr/include/c++/15.2.0/bits/stl_tree.h \
@@ -860,6 +864,7 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/codecvt \
   /usr/include/c++/15.2.0/compare \
   /usr/include/c++/15.2.0/concepts \
+  /usr/include/c++/15.2.0/condition_variable \
   /usr/include/c++/15.2.0/cstddef \
   /usr/include/c++/15.2.0/cstdint \
   /usr/include/c++/15.2.0/cstdio \
@@ -892,6 +897,7 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/locale \
   /usr/include/c++/15.2.0/map \
   /usr/include/c++/15.2.0/math.h \
+  /usr/include/c++/15.2.0/memory \
   /usr/include/c++/15.2.0/mutex \
   /usr/include/c++/15.2.0/new \
   /usr/include/c++/15.2.0/numbers \
@@ -900,6 +906,7 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/ostream \
   /usr/include/c++/15.2.0/pstl/execution_defs.h \
   /usr/include/c++/15.2.0/pstl/glue_algorithm_defs.h \
+  /usr/include/c++/15.2.0/pstl/glue_memory_defs.h \
   /usr/include/c++/15.2.0/pstl/glue_numeric_defs.h \
   /usr/include/c++/15.2.0/pstl/pstl_config.h \
   /usr/include/c++/15.2.0/random \
@@ -2261,6 +2268,7 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: /home/deck/intellistar-cpp/native/
   /usr/include/c++/15.2.0/bits/unique_lock.h \
   /usr/include/c++/15.2.0/bits/unique_ptr.h \
   /usr/include/c++/15.2.0/bits/unordered_map.h \
+  /usr/include/c++/15.2.0/bits/unordered_set.h \
   /usr/include/c++/15.2.0/bits/uses_allocator.h \
   /usr/include/c++/15.2.0/bits/uses_allocator_args.h \
   /usr/include/c++/15.2.0/bits/utility.h \
@@ -2276,6 +2284,7 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: /home/deck/intellistar-cpp/native/
   /usr/include/c++/15.2.0/codecvt \
   /usr/include/c++/15.2.0/compare \
   /usr/include/c++/15.2.0/concepts \
+  /usr/include/c++/15.2.0/condition_variable \
   /usr/include/c++/15.2.0/csignal \
   /usr/include/c++/15.2.0/cstddef \
   /usr/include/c++/15.2.0/cstdint \
@@ -2347,6 +2356,7 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: /home/deck/intellistar-cpp/native/
   /usr/include/c++/15.2.0/type_traits \
   /usr/include/c++/15.2.0/typeinfo \
   /usr/include/c++/15.2.0/unordered_map \
+  /usr/include/c++/15.2.0/unordered_set \
   /usr/include/c++/15.2.0/variant \
   /usr/include/c++/15.2.0/vector \
   /usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/atomic_word.h \
@@ -3231,6 +3241,7 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/bits/unique_lock.h \
   /usr/include/c++/15.2.0/bits/unique_ptr.h \
   /usr/include/c++/15.2.0/bits/unordered_map.h \
+  /usr/include/c++/15.2.0/bits/unordered_set.h \
   /usr/include/c++/15.2.0/bits/uses_allocator.h \
   /usr/include/c++/15.2.0/bits/uses_allocator_args.h \
   /usr/include/c++/15.2.0/bits/utility.h \
@@ -3243,6 +3254,7 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/cmath \
   /usr/include/c++/15.2.0/compare \
   /usr/include/c++/15.2.0/concepts \
+  /usr/include/c++/15.2.0/condition_variable \
   /usr/include/c++/15.2.0/cstddef \
   /usr/include/c++/15.2.0/cstdint \
   /usr/include/c++/15.2.0/cstdio \
@@ -3308,6 +3320,7 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/type_traits \
   /usr/include/c++/15.2.0/typeinfo \
   /usr/include/c++/15.2.0/unordered_map \
+  /usr/include/c++/15.2.0/unordered_set \
   /usr/include/c++/15.2.0/variant \
   /usr/include/c++/15.2.0/vector \
   /usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/atomic_word.h \
@@ -3931,6 +3944,7 @@ CMakeFiles/intellistar-gl.dir/src/weather_service.cpp.o: /home/deck/intellistar-
   /usr/include/c++/15.2.0/algorithm \
   /usr/include/c++/15.2.0/array \
   /usr/include/c++/15.2.0/atomic \
+  /usr/include/c++/15.2.0/backward/auto_ptr.h \
   /usr/include/c++/15.2.0/backward/binders.h \
   /usr/include/c++/15.2.0/bit \
   /usr/include/c++/15.2.0/bits/algorithmfwd.h \
@@ -4000,11 +4014,13 @@ CMakeFiles/intellistar-gl.dir/src/weather_service.cpp.o: /home/deck/intellistar-
   /usr/include/c++/15.2.0/bits/ranges_algobase.h \
   /usr/include/c++/15.2.0/bits/ranges_base.h \
   /usr/include/c++/15.2.0/bits/ranges_cmp.h \
+  /usr/include/c++/15.2.0/bits/ranges_uninitialized.h \
   /usr/include/c++/15.2.0/bits/ranges_util.h \
   /usr/include/c++/15.2.0/bits/refwrap.h \
   /usr/include/c++/15.2.0/bits/requires_hosted.h \
   /usr/include/c++/15.2.0/bits/semaphore_base.h \
   /usr/include/c++/15.2.0/bits/shared_ptr.h \
+  /usr/include/c++/15.2.0/bits/shared_ptr_atomic.h \
   /usr/include/c++/15.2.0/bits/shared_ptr_base.h \
   /usr/include/c++/15.2.0/bits/specfun.h \
   /usr/include/c++/15.2.0/bits/sstream.tcc \
@@ -4024,6 +4040,7 @@ CMakeFiles/intellistar-gl.dir/src/weather_service.cpp.o: /home/deck/intellistar-
   /usr/include/c++/15.2.0/bits/stl_map.h \
   /usr/include/c++/15.2.0/bits/stl_multimap.h \
   /usr/include/c++/15.2.0/bits/stl_pair.h \
+  /usr/include/c++/15.2.0/bits/stl_raw_storage_iter.h \
   /usr/include/c++/15.2.0/bits/stl_tempbuf.h \
   /usr/include/c++/15.2.0/bits/stl_tree.h \
   /usr/include/c++/15.2.0/bits/stl_uninitialized.h \
@@ -4039,6 +4056,7 @@ CMakeFiles/intellistar-gl.dir/src/weather_service.cpp.o: /home/deck/intellistar-
   /usr/include/c++/15.2.0/bits/unique_lock.h \
   /usr/include/c++/15.2.0/bits/unique_ptr.h \
   /usr/include/c++/15.2.0/bits/unordered_map.h \
+  /usr/include/c++/15.2.0/bits/unordered_set.h \
   /usr/include/c++/15.2.0/bits/uses_allocator.h \
   /usr/include/c++/15.2.0/bits/uses_allocator_args.h \
   /usr/include/c++/15.2.0/bits/utility.h \
@@ -4082,6 +4100,7 @@ CMakeFiles/intellistar-gl.dir/src/weather_service.cpp.o: /home/deck/intellistar-
   /usr/include/c++/15.2.0/limits \
   /usr/include/c++/15.2.0/locale \
   /usr/include/c++/15.2.0/map \
+  /usr/include/c++/15.2.0/memory \
   /usr/include/c++/15.2.0/mutex \
   /usr/include/c++/15.2.0/new \
   /usr/include/c++/15.2.0/numbers \
@@ -4089,6 +4108,7 @@ CMakeFiles/intellistar-gl.dir/src/weather_service.cpp.o: /home/deck/intellistar-
   /usr/include/c++/15.2.0/ostream \
   /usr/include/c++/15.2.0/pstl/execution_defs.h \
   /usr/include/c++/15.2.0/pstl/glue_algorithm_defs.h \
+  /usr/include/c++/15.2.0/pstl/glue_memory_defs.h \
   /usr/include/c++/15.2.0/pstl/pstl_config.h \
   /usr/include/c++/15.2.0/ratio \
   /usr/include/c++/15.2.0/semaphore \
@@ -4118,6 +4138,7 @@ CMakeFiles/intellistar-gl.dir/src/weather_service.cpp.o: /home/deck/intellistar-
   /usr/include/c++/15.2.0/type_traits \
   /usr/include/c++/15.2.0/typeinfo \
   /usr/include/c++/15.2.0/unordered_map \
+  /usr/include/c++/15.2.0/unordered_set \
   /usr/include/c++/15.2.0/variant \
   /usr/include/c++/15.2.0/vector \
   /usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/atomic_word.h \
@@ -4460,6 +4481,8 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o:
 /usr/include/zconf.h:
 
 /home/deck/intellistar-cpp/native/src/radar_engine.cpp:
+
+/usr/include/c++/15.2.0/unordered_set:
 
 /usr/include/c++/15.2.0/csignal:
 
@@ -5121,6 +5144,8 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o:
 
 /usr/include/c++/15.2.0/stdexcept:
 
+/usr/include/c++/15.2.0/condition_variable:
+
 /usr/include/glib-2.0/glib/gtimezone.h:
 
 /usr/include/c++/15.2.0/tr1/poly_hermite.tcc:
@@ -5382,6 +5407,8 @@ CMakeFiles/intellistar-gl.dir/src/config.cpp.o:
 /usr/include/c++/15.2.0/bits/hashtable.h:
 
 /usr/include/glib-2.0/glib/gshell.h:
+
+/usr/include/c++/15.2.0/bits/unordered_set.h:
 
 /usr/include/glib-2.0/gobject/gvalue.h:
 

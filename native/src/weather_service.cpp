@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <ctime>
 #include <sstream>
+#include <unordered_set>
 
 namespace {
 
@@ -22,6 +23,333 @@ std::string trim(const std::string& s) {
 std::string toLowerAscii(std::string s) {
     for (char& c : s) if (c >= 'A' && c <= 'Z') c += 32;
     return s;
+}
+
+void appendUtf8Codepoint(std::string& out, uint32_t cp) {
+    if (cp < 0x80) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp <= 0x10FFFF) {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+bool isValidUtf8(const std::string& s) {
+    size_t i = 0, n = s.size();
+    while (i < n) {
+        uint8_t c = static_cast<uint8_t>(s[i]);
+        if (c < 0x80) {
+            i += 1;
+        } else if ((c & 0xE0) == 0xC0) {
+            if (i + 1 >= n || (static_cast<uint8_t>(s[i + 1]) & 0xC0) != 0x80) return false;
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0) {
+            if (i + 2 >= n || (static_cast<uint8_t>(s[i + 1]) & 0xC0) != 0x80 ||
+                (static_cast<uint8_t>(s[i + 2]) & 0xC0) != 0x80) return false;
+            i += 3;
+        } else if ((c & 0xF8) == 0xF0) {
+            if (i + 3 >= n || (static_cast<uint8_t>(s[i + 1]) & 0xC0) != 0x80 ||
+                (static_cast<uint8_t>(s[i + 2]) & 0xC0) != 0x80 ||
+                (static_cast<uint8_t>(s[i + 3]) & 0xC0) != 0x80) return false;
+            i += 4;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string ensureUtf8FromXml(const std::string& raw) {
+    std::string head = toLowerAscii(raw.substr(0, std::min<size_t>(raw.size(), 256)));
+    bool declaredLatin1 = (head.find("iso-8859-1") != std::string::npos ||
+                           head.find("latin1") != std::string::npos ||
+                           head.find("windows-1252") != std::string::npos ||
+                           head.find("cp1252") != std::string::npos);
+    if (!declaredLatin1 && isValidUtf8(raw)) return raw;
+
+    // Transcode ISO-8859-1 / Windows-1252 bytes to UTF-8
+    static const uint32_t kWin1252[32] = {
+        0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+        0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+        0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+        0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178
+    };
+    std::string out;
+    out.reserve(raw.size() + raw.size() / 8);
+    for (unsigned char b : raw) {
+        if (b < 0x80) {
+            out.push_back(static_cast<char>(b));
+        } else if (b < 0xA0) {
+            appendUtf8Codepoint(out, kWin1252[b - 0x80]);
+        } else {
+            appendUtf8Codepoint(out, static_cast<uint32_t>(b));
+        }
+    }
+    return out;
+}
+
+std::string decodeHtmlEntities(const std::string& in) {
+    static const std::pair<const char*, const char*> kNamed[] = {
+        {"amp", "&"}, {"lt", "<"}, {"gt", ">"}, {"quot", "\""}, {"apos", "'"},
+        {"nbsp", " "}, {"ndash", "–"}, {"mdash", "—"}, {"laquo", "«"}, {"raquo", "»"},
+        {"lsquo", "‘"}, {"rsquo", "’"}, {"ldquo", "“"}, {"rdquo", "”"}, {"deg", "°"},
+        {"eacute", "é"}, {"egrave", "è"}, {"ecirc", "ê"}, {"euml", "ë"},
+        {"agrave", "à"}, {"acirc", "â"}, {"ccedil", "ç"}, {"ocirc", "ô"},
+        {"ugrave", "ù"}, {"ucirc", "û"}, {"icirc", "î"}, {"iuml", "ï"}, {"oelig", "œ"},
+        {"Eacute", "É"}, {"Egrave", "È"}, {"Ecirc", "Ê"}, {"Agrave", "À"},
+        {"Acirc", "Â"}, {"Ccedil", "Ç"}, {"Ocirc", "Ô"}, {"Ugrave", "Ù"}, {"Ucirc", "Û"}
+    };
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '&') {
+            size_t semi = in.find(';', i + 1);
+            if (semi != std::string::npos && semi - i <= 12) {
+                std::string ent = in.substr(i + 1, semi - i - 1);
+                bool replaced = false;
+                if (!ent.empty() && ent[0] == '#') {
+                    uint32_t cp = 0;
+                    char* endp = nullptr;
+                    if (ent.size() > 2 && (ent[1] == 'x' || ent[1] == 'X')) {
+                        cp = static_cast<uint32_t>(std::strtoul(ent.c_str() + 2, &endp, 16));
+                    } else if (ent.size() > 1) {
+                        cp = static_cast<uint32_t>(std::strtoul(ent.c_str() + 1, &endp, 10));
+                    }
+                    if (endp && *endp == '\0' && cp > 0 && cp <= 0x10FFFF) {
+                        appendUtf8Codepoint(out, cp);
+                        replaced = true;
+                    }
+                } else {
+                    for (const auto& [name, val] : kNamed) {
+                        if (ent == name) {
+                            out += val;
+                            replaced = true;
+                            break;
+                        }
+                    }
+                }
+                if (replaced) {
+                    i = semi;
+                    continue;
+                }
+            }
+        }
+        out.push_back(in[i]);
+    }
+    return out;
+}
+
+std::string cleanFeedText(std::string s) {
+    // Unwrap CDATA if present
+    size_t cdataStart = s.find("<![CDATA[");
+    while (cdataStart != std::string::npos) {
+        size_t cdataEnd = s.find("]]>", cdataStart + 9);
+        if (cdataEnd == std::string::npos) break;
+        s.replace(cdataEnd, 3, "");
+        s.replace(cdataStart, 9, "");
+        cdataStart = s.find("<![CDATA[", cdataStart);
+    }
+
+    // Decode first in case HTML tags are entity-encoded inside RSS descriptions
+    s = decodeHtmlEntities(s);
+
+    // Strip HTML tags, converting <br> / </p> / </li> to readable separators
+    std::string stripped;
+    stripped.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '<') {
+            size_t gt = s.find('>', i + 1);
+            if (gt != std::string::npos && gt - i < 80) {
+                std::string tag = toLowerAscii(trim(s.substr(i + 1, gt - i - 1)));
+                if (tag.rfind("br", 0) == 0 || tag == "/p" || tag == "/li" || tag == "/div") {
+                    stripped += " — ";
+                } else {
+                    stripped.push_back(' ');
+                }
+                i = gt;
+                continue;
+            }
+        }
+        if (s[i] == '\n') {
+            stripped += " — ";
+        } else if (s[i] == '\r' || s[i] == '\t') {
+            stripped.push_back(' ');
+        } else {
+            stripped.push_back(s[i]);
+        }
+    }
+
+    // Second pass entity decode if needed, then collapse whitespace & redundant dashes
+    stripped = decodeHtmlEntities(stripped);
+    std::string collapsed;
+    collapsed.reserve(stripped.size());
+    bool prevSpace = true;
+    for (size_t i = 0; i < stripped.size(); ++i) {
+        unsigned char ch = static_cast<unsigned char>(stripped[i]);
+        if (ch <= ' ') {
+            if (!prevSpace) {
+                collapsed.push_back(' ');
+                prevSpace = true;
+            }
+        } else {
+            collapsed.push_back(stripped[i]);
+            prevSpace = false;
+        }
+    }
+    collapsed = trim(collapsed);
+
+    // Collapse repeated " —  — " into single " — "
+    const std::string dashSep = " — ";
+    size_t pos = 0;
+    while ((pos = collapsed.find("— —", pos)) != std::string::npos) {
+        collapsed.replace(pos, std::string("— —").size(), "—");
+    }
+    while (collapsed.rfind("— ", 0) == 0) collapsed = trim(collapsed.substr(std::string("— ").size()));
+    while (collapsed.size() >= dashSep.size() &&
+           collapsed.compare(collapsed.size() - dashSep.size(), dashSep.size(), dashSep) == 0) {
+        collapsed = trim(collapsed.substr(0, collapsed.size() - dashSep.size()));
+    }
+    return collapsed;
+}
+
+std::string truncateUtf8(const std::string& s, size_t maxBytes) {
+    if (s.size() <= maxBytes) return s;
+    size_t cut = maxBytes;
+    // Back up to UTF-8 lead byte boundary
+    while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) --cut;
+    // Prefer breaking on a space near the end
+    size_t sp = s.rfind(' ', cut);
+    if (sp != std::string::npos && sp + 32 >= cut) cut = sp;
+    return trim(s.substr(0, cut)) + "...";
+}
+
+bool extractXmlTag(const std::string& xml, const std::string& lowerXml,
+                   const std::string& tagLower, size_t searchFrom,
+                   std::string& outInner, size_t& outAfterClose) {
+    std::string openNeedle = "<" + tagLower;
+    size_t pos = searchFrom;
+    while (pos < lowerXml.size()) {
+        size_t openPos = lowerXml.find(openNeedle, pos);
+        if (openPos == std::string::npos) return false;
+        size_t afterName = openPos + openNeedle.size();
+        if (afterName >= lowerXml.size()) return false;
+        char nextCh = lowerXml[afterName];
+        if (nextCh != '>' && nextCh != ' ' && nextCh != '\t' && nextCh != '\r' && nextCh != '\n' && nextCh != '/') {
+            pos = afterName;
+            continue;
+        }
+        size_t gt = lowerXml.find('>', afterName);
+        if (gt == std::string::npos) return false;
+        if (gt > afterName && lowerXml[gt - 1] == '/') {
+            outInner.clear();
+            outAfterClose = gt + 1;
+            return true;
+        }
+        std::string closeNeedle = "</" + tagLower + ">";
+        size_t closePos = lowerXml.find(closeNeedle, gt + 1);
+        if (closePos == std::string::npos) return false;
+        outInner = xml.substr(gt + 1, closePos - (gt + 1));
+        outAfterClose = closePos + closeNeedle.size();
+        return true;
+    }
+    return false;
+}
+
+std::vector<std::string> parseRssCirculationItems(const std::string& xml) {
+    std::vector<std::string> items;
+    std::unordered_set<std::string> seen;
+    std::string lowerXml = toLowerAscii(xml);
+    size_t pos = 0;
+    while (pos < xml.size() && items.size() < 40) {
+        std::string itemInner;
+        size_t nextPos = 0;
+        if (!extractXmlTag(xml, lowerXml, "item", pos, itemInner, nextPos)) break;
+        pos = nextPos;
+
+        std::string lowerItem = toLowerAscii(itemInner);
+        std::string rawTitle, rawDesc;
+        size_t tmp = 0;
+        extractXmlTag(itemInner, lowerItem, "title", 0, rawTitle, tmp);
+        extractXmlTag(itemInner, lowerItem, "description", 0, rawDesc, tmp);
+
+        std::string title = cleanFeedText(rawTitle);
+        std::string desc = cleanFeedText(rawDesc);
+        std::string line;
+        if (!title.empty() && !desc.empty()) {
+            if (toLowerAscii(desc).rfind(toLowerAscii(title), 0) == 0) {
+                line = desc;
+            } else {
+                line = title + " — " + desc;
+            }
+        } else if (!title.empty()) {
+            line = title;
+        } else {
+            line = desc;
+        }
+        line = truncateUtf8(line, 240);
+        if (!line.empty() && seen.insert(line).second) {
+            items.push_back(std::move(line));
+        }
+    }
+    return items;
+}
+
+std::string parseQueryParam(const std::string& url, const std::string& keyLower) {
+    size_t q = url.find('?');
+    if (q == std::string::npos) return "";
+    std::string qs = url.substr(q + 1);
+    size_t start = 0;
+    while (start < qs.size()) {
+        size_t amp = qs.find('&', start);
+        if (amp == std::string::npos) amp = qs.size();
+        std::string pair = qs.substr(start, amp - start);
+        size_t eq = pair.find('=');
+        if (eq != std::string::npos) {
+            if (toLowerAscii(pair.substr(0, eq)) == keyLower) {
+                return pair.substr(eq + 1);
+            }
+        }
+        start = amp + 1;
+    }
+    return "";
+}
+
+std::string formatQcRouteLabel(const std::string& routeNum) {
+    std::string r = trim(routeNum);
+    if (r.empty()) return "";
+    int n = std::atoi(r.c_str());
+    if ((n > 0 && n < 100) || n >= 400 || n == 136) {
+        return "A-" + r;
+    }
+    return "R-" + r;
+}
+
+bool isMtmdDateExpired(const std::string& dateStr) {
+    if (dateStr.empty()) return false;
+    int y = 0, mo = 0, d = 0, hh = 0, mm = 0, ss = 0;
+    if (std::sscanf(dateStr.c_str(), "%d/%d/%d %d:%d:%d", &y, &mo, &d, &hh, &mm, &ss) < 3) {
+        return false;
+    }
+    struct tm t{};
+    t.tm_year = y - 1900;
+    t.tm_mon = mo - 1;
+    t.tm_mday = d;
+    t.tm_hour = hh;
+    t.tm_min = mm;
+    t.tm_sec = ss;
+    t.tm_isdst = -1;
+    time_t finTs = std::mktime(&t);
+    if (finTs == static_cast<time_t>(-1)) return false;
+    return finTs < std::time(nullptr);
 }
 
 double cardinalToDeg(const std::string& dirRaw) {
@@ -158,6 +486,21 @@ GeoRing makeSyntheticPolygon(double lat, double lon, double rDeg = 0.28) {
                                lat + std::sin(a) * rDeg * jitter});
     }
     return ring;
+}
+
+bool alertsDiffer(const std::vector<WeatherAlert>& a, const std::vector<WeatherAlert>& b) {
+    if (a.size() != b.size()) return true;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].key != b[i].key ||
+            a[i].name != b[i].name ||
+            a[i].area != b[i].area ||
+            a[i].isTest != b[i].isTest ||
+            a[i].severe != b[i].severe ||
+            a[i].color != b[i].color) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -1092,7 +1435,7 @@ void WeatherService::fetchAlerts(WeatherSnapshot& snap) {
             if (alertTestExpiresAtMs_ > 0 && nowMs() >= alertTestExpiresAtMs_) {
                 alertTestActive_ = false;
             } else {
-                snap.activeAlerts = snap_.activeAlerts;
+                snap.activeAlerts = snapPtr_->activeAlerts;
                 return;
             }
         }
@@ -1104,14 +1447,20 @@ void WeatherService::fetchAlerts(WeatherSnapshot& snap) {
 
     std::map<std::string, WeatherAlert> grouped;
     int64_t now = nowMs();
+    bool anyHttpOk = false;
 
     for (const auto& city : targets) {
         char url[512];
         std::snprintf(url, sizeof(url),
             "https://api.weather.gc.ca/collections/weather-alerts/items?f=json&lang=fr&limit=50&bbox=%.4f,%.4f,%.4f,%.4f",
             city.lon - 0.005, city.lat - 0.005, city.lon + 0.005, city.lat + 0.005);
-        json::Value doc = HttpClient::getJson(url, 5000);
-        if (!doc.isObject() || !doc.get("features").isArray()) continue;
+        long httpStatus = 0;
+        json::Value doc = HttpClient::getJson(url, 5000, &httpStatus);
+        if (httpStatus >= 200 && httpStatus < 300 && doc.isObject() && doc.get("features").isArray()) {
+            anyHttpOk = true;
+        } else {
+            continue;
+        }
 
         for (const auto& feat : doc.get("features").arr) {
             const auto& p = feat.get("properties");
@@ -1205,6 +1554,19 @@ void WeatherService::fetchAlerts(WeatherSnapshot& snap) {
                 if (expMs > it->second.expiresAtMs) it->second.expiresAtMs = expMs;
             }
         }
+    }
+
+    if (!anyHttpOk) {
+        // Transient ECCC network failure: preserve prior non-expired alerts rather than flapping clear/re-fetch
+        std::lock_guard<std::mutex> lk(snapMu_);
+        std::vector<WeatherAlert> preserved = rawFetchedAlerts_;
+        preserved.erase(std::remove_if(preserved.begin(), preserved.end(),
+            [now](const WeatherAlert& a) { return a.expiresAtMs > 0 && a.expiresAtMs <= now; }),
+            preserved.end());
+        rawFetchedAlerts_ = preserved;
+        applySuppressionRulesLocked(preserved);
+        snap.activeAlerts = std::move(preserved);
+        return;
     }
 
     std::vector<WeatherAlert> list;
@@ -1331,7 +1693,9 @@ void WeatherService::triggerAlertTest(const std::string& mode, const std::string
         alertTestMode_ = mode;
         alertTestType_ = type;
         alertTestExpiresAtMs_ = durationSec > 0 ? (nowMs() + durationSec * 1000LL) : 0;
-        snap_.activeAlerts = std::move(alerts);
+        auto updated = std::make_shared<WeatherSnapshot>(*snapPtr_);
+        updated->activeAlerts = std::move(alerts);
+        snapPtr_ = std::move(updated);
     }
     if (cbs_.onAlertsChanged) cbs_.onAlertsChanged();
 }
@@ -1341,46 +1705,240 @@ void WeatherService::clearAlertTest() {
         std::lock_guard<std::mutex> lk(snapMu_);
         alertTestActive_ = false;
         alertTestExpiresAtMs_ = 0;
-        snap_.activeAlerts = rawFetchedAlerts_;
-        applySuppressionRulesLocked(snap_.activeAlerts);
+        auto updated = std::make_shared<WeatherSnapshot>(*snapPtr_);
+        updated->activeAlerts = rawFetchedAlerts_;
+        applySuppressionRulesLocked(updated->activeAlerts);
+        snapPtr_ = std::move(updated);
     }
     if (cbs_.onAlertsChanged) cbs_.onAlertsChanged();
 }
 
+void WeatherService::fetchCirculation(WeatherSnapshot& snap) {
+    if (!cfg_.appearance.circulationVisible || cfg_.appearance.circulationFeedUrl.empty()) {
+        snap.circulationItems.clear();
+        snap.circulationFetchedOk = true;
+        return;
+    }
+
+    const std::string& feedUrl = cfg_.appearance.circulationFeedUrl;
+    std::vector<std::string> parsed;
+
+    // 1. Try direct RSS XML fetch from configured URL
+    HttpResponse resp = HttpClient::get(feedUrl, 7000);
+    if (resp.ok() && !resp.body.empty()) {
+        std::string rawXml(reinterpret_cast<const char*>(resp.body.data()), resp.body.size());
+        std::string xml = ensureUtf8FromXml(rawXml);
+        std::string low = toLowerAscii(xml);
+        if (low.find("<rss") != std::string::npos || low.find("<item") != std::string::npos) {
+            parsed = parseRssCirculationItems(xml);
+            snap.circulationItems = std::move(parsed);
+            snap.circulationFetchedOk = true;
+            std::fprintf(stderr, "[WeatherService] Circulation RSS loaded (%zu items)\n",
+                         snap.circulationItems.size());
+            if (!snap.circulationItems.empty()) {
+                std::fprintf(stderr, "[WeatherService] Circulation sample: %s\n",
+                             snap.circulationItems[0].c_str());
+            }
+            return;
+        }
+    }
+
+    // 2. Fallback for quebec511.info (which may gate direct RSS with a Cloudflare challenge):
+    //    Query official public MTMD / Québec 511 WFS Open Data (ms:evenements + ms:chantiers_mtmdet)
+    //    filtered by the exact same routes & region from the configured RSS URL.
+    if (toLowerAscii(feedUrl).find("quebec511.info") == std::string::npos) {
+        std::fprintf(stderr, "[WeatherService] Circulation feed fetch failed (HTTP %ld)\n", resp.status);
+        snap.circulationFetchedOk = false;
+        return;
+    }
+
+    std::unordered_set<std::string> routeFilter;
+    std::string routesParam = parseQueryParam(feedUrl, "routes");
+    {
+        size_t pos = 0;
+        while (pos < routesParam.size()) {
+            size_t sep = routesParam.find_first_of(";,", pos);
+            if (sep == std::string::npos) sep = routesParam.size();
+            std::string tok = trim(routesParam.substr(pos, sep - pos));
+            if (!tok.empty()) routeFilter.insert(tok);
+            pos = sep + 1;
+        }
+    }
+    std::string regnParam = trim(parseQueryParam(feedUrl, "regn"));
+    bool filterMontreal = (regnParam == "13000" || regnParam == "06" || regnParam == "6");
+
+    std::vector<std::string> eventsList;
+    std::vector<std::string> majorWorkList;
+    std::vector<std::string> minorWorkList;
+    std::unordered_set<std::string> seen;
+    bool anyWfsOk = false;
+
+    auto routeMatches = [&](const std::string& r) -> bool {
+        if (routeFilter.empty()) return true;
+        return routeFilter.count(r) > 0;
+    };
+
+    auto bboxInMontreal = [](const json::Value& feat) -> bool {
+        const auto& bb = feat.get("bbox");
+        if (!bb.isArray() || bb.arr.size() < 4) return false;
+        double lon = bb.arr[0].asNumber(0.0);
+        double lat = bb.arr[1].asNumber(0.0);
+        return (lon >= -74.05 && lon <= -73.40 && lat >= 45.38 && lat <= 45.75);
+    };
+
+    // 2a. Real-time road warnings / events (ms:evenements)
+    {
+        long st = 0;
+        json::Value evDoc = HttpClient::getJson(
+            "https://ws.mapserver.transports.gouv.qc.ca/swtq?service=wfs&version=2.0.0"
+            "&request=getfeature&typename=ms:evenements&srsname=EPSG:4326&outputformat=geojson",
+            10000, &st);
+        if (st >= 200 && st < 300 && evDoc.get("features").isArray()) {
+            anyWfsOk = true;
+            for (const auto& feat : evDoc.get("features").arr) {
+                const auto& p = feat.get("properties");
+                if (!p.isObject()) continue;
+                std::string route = trim(p.get("numeroRoute").asString());
+                std::string regs = p.get("regionsDiffusion").asString() + " " + p.get("regions").asString();
+                if (filterMontreal) {
+                    bool inReg = (regs.find("Montréal") != std::string::npos ||
+                                  regs.find("Montreal") != std::string::npos ||
+                                  bboxInMontreal(feat));
+                    if (!inReg) continue;
+                }
+                if (!route.empty() && !routeMatches(route)) continue;
+                if (route.empty() && !routeFilter.empty() && !filterMontreal) continue;
+
+                std::string dir = cleanFeedText(p.get("direction").asString());
+                std::string entrave = cleanFeedText(p.get("entrave").asString());
+                std::string loc = cleanFeedText(p.get("localisation").asString());
+                std::string muni = cleanFeedText(p.get("municipalite").asString());
+
+                std::string prefix = formatQcRouteLabel(route);
+                if (!prefix.empty() && !dir.empty()) prefix += " " + TextRenderer::toUpperFr(dir);
+                else if (prefix.empty() && !muni.empty()) prefix = muni;
+
+                std::string line;
+                if (!prefix.empty()) line = prefix + " : ";
+                if (!entrave.empty()) {
+                    line += entrave;
+                    if (!loc.empty()) line += " — " + loc;
+                } else {
+                    line += loc;
+                }
+                line = truncateUtf8(cleanFeedText(line), 220);
+                if (!line.empty() && seen.insert(line).second) {
+                    eventsList.push_back(std::move(line));
+                }
+            }
+        }
+    }
+
+    // 2b. Active roadworks & closures (ms:chantiers_mtmdet)
+    {
+        long st = 0;
+        json::Value chDoc = HttpClient::getJson(
+            "https://ws.mapserver.transports.gouv.qc.ca/swtq?service=wfs&version=2.0.0"
+            "&request=getfeature&typename=ms:chantiers_mtmdet&srsname=EPSG:4326&outputformat=geojson",
+            12000, &st);
+        if (st >= 200 && st < 300 && chDoc.get("features").isArray()) {
+            anyWfsOk = true;
+            for (const auto& feat : chDoc.get("features").arr) {
+                const auto& p = feat.get("properties");
+                if (!p.isObject()) continue;
+                std::string route = trim(p.get("routeAutoroute").asString());
+                if (!routeMatches(route)) continue;
+                if (filterMontreal && !bboxInMontreal(feat)) continue;
+                if (isMtmdDateExpired(p.get("fin").asString())) continue;
+
+                std::string dir = cleanFeedText(p.get("direction").asString());
+                std::string loc = cleanFeedText(p.get("localisation").asString());
+                std::string entrave = cleanFeedText(p.get("entrave").asString());
+                std::string eType = toLowerAscii(p.get("entraveType").asString());
+                bool isMajor = (eType.find("majeure") != std::string::npos);
+
+                std::string prefix = formatQcRouteLabel(route);
+                if (!prefix.empty() && !dir.empty()) prefix += " " + TextRenderer::toUpperFr(dir);
+
+                std::string line;
+                if (!prefix.empty()) line = prefix + " : ";
+                if (!loc.empty()) line += loc;
+                if (!entrave.empty()) {
+                    if (!loc.empty()) line += " — ";
+                    line += entrave;
+                }
+                line = truncateUtf8(cleanFeedText(line), 210);
+                if (!line.empty() && seen.insert(line).second) {
+                    if (isMajor) majorWorkList.push_back(std::move(line));
+                    else minorWorkList.push_back(std::move(line));
+                }
+            }
+        }
+    }
+
+    if (anyWfsOk) {
+        parsed.reserve(std::min<size_t>(24, eventsList.size() + majorWorkList.size() + minorWorkList.size()));
+        auto appendCapped = [&](std::vector<std::string>& src) {
+            for (auto& s : src) {
+                if (parsed.size() >= 24) break;
+                parsed.push_back(std::move(s));
+            }
+        };
+        appendCapped(eventsList);
+        appendCapped(majorWorkList);
+        appendCapped(minorWorkList);
+        snap.circulationItems = std::move(parsed);
+        snap.circulationFetchedOk = true;
+        std::fprintf(stderr, "[WeatherService] Circulation Québec 511 WFS loaded (%zu items; RSS HTTP %ld)\n",
+                     snap.circulationItems.size(), resp.status);
+    } else {
+        snap.circulationFetchedOk = false;
+        std::fprintf(stderr, "[WeatherService] Circulation feed unavailable (RSS HTTP %ld, WFS failed)\n",
+                     resp.status);
+    }
+}
+
 void WeatherService::performFullFetch() {
     std::fprintf(stderr, "[WeatherService] Fetching live ECCC/TWC weather data for %s...\n", cfg_.mainCity.displayName.c_str());
-    WeatherSnapshot next;
-    {
-        std::lock_guard<std::mutex> lk(snapMu_);
-        next = snap_; // preserve prior data on partial failures
-    }
+    auto next = std::make_shared<WeatherSnapshot>(*snapshotPtr()); // preserve prior data on partial failures
 
-    fetchMainCityEcccOrTwc(next);
+    fetchMainCityEcccOrTwc(*next);
 
     // Run secondary lists in parallel threads so initial boot finishes in ~2 seconds!
-    std::thread t1([&]() { fetchCityList(cfg_.eightCities, next.eightCities, false); });
-    std::thread t2([&]() { fetchCityList(cfg_.regionalForecasts, next.regionalForecasts, true); });
-    std::thread t3([&]() { fetchCityList(cfg_.quebecCities, next.quebecCities, true); });
-    std::thread t4([&]() { fetchCityList(cfg_.canadaCities, next.canadaCities, true); });
-    std::thread t5([&]() { fetchCityList(cfg_.resortCities, next.resortCities, true); });
-    std::thread t6([&]() { fetchQuebecWeekAhead(next); fetchMapCities(next); });
-    std::thread t7([&]() { fetchAlmanacAndPrecip(next); fetchAirQuality(next); fetchAlerts(next); });
+    std::thread t1([&]() { fetchCityList(cfg_.eightCities, next->eightCities, false); });
+    std::thread t2([&]() { fetchCityList(cfg_.regionalForecasts, next->regionalForecasts, true); });
+    std::thread t3([&]() { fetchCityList(cfg_.quebecCities, next->quebecCities, true); });
+    std::thread t4([&]() { fetchCityList(cfg_.canadaCities, next->canadaCities, true); });
+    std::thread t5([&]() { fetchCityList(cfg_.resortCities, next->resortCities, true); });
+    std::thread t6([&]() { fetchQuebecWeekAhead(*next); fetchMapCities(*next); });
+    std::thread t7([&]() { fetchAlmanacAndPrecip(*next); fetchAirQuality(*next); fetchAlerts(*next); });
+    std::thread t8([&]() { fetchCirculation(*next); });
 
-    t1.join(); t2.join(); t3.join(); t4.join(); t5.join(); t6.join(); t7.join();
+    t1.join(); t2.join(); t3.join(); t4.join(); t5.join(); t6.join(); t7.join(); t8.join();
 
-    next.ready = true;
-    next.fetchError = !next.current.hasTemp;
-    next.lastUpdatedStr = formatCurrentTimeStr();
-    next.lastUpdatedEpochMs = nowMs();
+    next->ready = true;
+    next->fetchError = !next->current.hasTemp;
+    next->lastUpdatedStr = formatCurrentTimeStr();
+    next->lastUpdatedEpochMs = nowMs();
 
+    bool alertListChanged = false;
+    std::shared_ptr<const WeatherSnapshot> published;
     {
         std::lock_guard<std::mutex> lk(snapMu_);
-        if (alertTestActive_) next.activeAlerts = snap_.activeAlerts;
-        snap_ = std::move(next);
+        if (alertTestActive_) {
+            next->activeAlerts = snapPtr_->activeAlerts;
+        }
+        alertListChanged = alertsDiffer(snapPtr_->activeAlerts, next->activeAlerts);
+        published = next;
+        snapPtr_ = std::move(next);
     }
-    std::fprintf(stderr, "[WeatherService] Weather update complete (%s, %d°C, %s, %zu alerts)\n",
-                 snap_.current.cityName.c_str(), snap_.current.temp,
-                 snap_.current.condition.c_str(), snap_.activeAlerts.size());
+    std::fprintf(stderr, "[WeatherService] Weather update complete (%s, %d°C, %s, %zu alerts, %zu circulation)\n",
+                 published->current.cityName.c_str(), published->current.temp,
+                 published->current.condition.c_str(), published->activeAlerts.size(),
+                 published->circulationItems.size());
+    if (alertListChanged && cbs_.onAlertsChanged) {
+        cbs_.onAlertsChanged();
+    }
 }
 
 void WeatherService::fetchLoop() {
@@ -1408,18 +1966,29 @@ void WeatherService::pollLoop() {
         if (!running_) break;
         tick++;
 
-        // 1. Alert expiration check every second
+        // 1. Alert expiration check every second (MUST release snapMu_ before invoking callback!)
         {
             bool changed = false;
             int64_t now = nowMs();
-            std::lock_guard<std::mutex> lk(snapMu_);
-            auto before = snap_.activeAlerts.size();
-            snap_.activeAlerts.erase(std::remove_if(snap_.activeAlerts.begin(), snap_.activeAlerts.end(),
-                [now](const WeatherAlert& a) { return a.expiresAtMs > 0 && a.expiresAtMs <= now; }),
-                snap_.activeAlerts.end());
-            if (snap_.activeAlerts.size() != before) {
-                if (snap_.activeAlerts.empty()) alertTestActive_ = false;
-                changed = true;
+            {
+                std::lock_guard<std::mutex> lk(snapMu_);
+                const auto& curAlerts = snapPtr_->activeAlerts;
+                bool anyExpired = false;
+                for (const auto& a : curAlerts) {
+                    if (a.expiresAtMs > 0 && a.expiresAtMs <= now) {
+                        anyExpired = true;
+                        break;
+                    }
+                }
+                if (anyExpired) {
+                    auto updated = std::make_shared<WeatherSnapshot>(*snapPtr_);
+                    updated->activeAlerts.erase(std::remove_if(updated->activeAlerts.begin(), updated->activeAlerts.end(),
+                        [now](const WeatherAlert& a) { return a.expiresAtMs > 0 && a.expiresAtMs <= now; }),
+                        updated->activeAlerts.end());
+                    if (updated->activeAlerts.empty()) alertTestActive_ = false;
+                    snapPtr_ = std::move(updated);
+                    changed = true;
+                }
             }
             if (changed && cbs_.onAlertsChanged) cbs_.onAlertsChanged();
         }
@@ -1539,9 +2108,13 @@ void WeatherService::pollLoop() {
                             suppressionRules_.push_back(std::move(sr));
                         }
                         if (!alertTestActive_) {
-                            snap_.activeAlerts = rawFetchedAlerts_;
-                            applySuppressionRulesLocked(snap_.activeAlerts);
-                            changed = true;
+                            auto updated = std::make_shared<WeatherSnapshot>(*snapPtr_);
+                            updated->activeAlerts = rawFetchedAlerts_;
+                            applySuppressionRulesLocked(updated->activeAlerts);
+                            if (alertsDiffer(snapPtr_->activeAlerts, updated->activeAlerts)) {
+                                snapPtr_ = std::move(updated);
+                                changed = true;
+                            }
                         }
                     }
                 }
@@ -1568,22 +2141,26 @@ void WeatherService::triggerImmediateFetch() {
     forceFetch_ = true;
 }
 
-WeatherSnapshot WeatherService::snapshot() const {
+std::shared_ptr<const WeatherSnapshot> WeatherService::snapshotPtr() const {
     std::lock_guard<std::mutex> lk(snapMu_);
-    return snap_;
+    return snapPtr_;
+}
+
+WeatherSnapshot WeatherService::snapshot() const {
+    return *snapshotPtr();
 }
 
 bool WeatherService::lookupCachedWind(const std::string& cityName, double lat, double lon,
                                       int& outSpeedKmh, double& outDirDeg, int& outGustsKmh) const {
-    std::lock_guard<std::mutex> lk(snapMu_);
+    auto snap = snapshotPtr();
     bool metric = cfg_.appearance.isMetric();
     auto toKmh = [metric](int v) { return metric ? v : static_cast<int>(std::llround(v / 0.621371)); };
     std::string loTarget = TextRenderer::toLowerFr(cityName);
 
-    if (TextRenderer::toLowerFr(snap_.current.cityName) == loTarget && snap_.current.hasTemp) {
-        outSpeedKmh = toKmh(snap_.current.windSpeed);
-        outDirDeg = snap_.current.windDeg;
-        outGustsKmh = toKmh(snap_.current.gusts);
+    if (TextRenderer::toLowerFr(snap->current.cityName) == loTarget && snap->current.hasTemp) {
+        outSpeedKmh = toKmh(snap->current.windSpeed);
+        outDirDeg = snap->current.windDeg;
+        outGustsKmh = toKmh(snap->current.gusts);
         return true;
     }
 
@@ -1601,7 +2178,7 @@ bool WeatherService::lookupCachedWind(const std::string& cityName, double lat, d
         return false;
     };
 
-    return search(snap_.quebecCities) || search(snap_.eightCities) ||
-           search(snap_.regionalForecasts) || search(snap_.canadaCities) ||
-           search(snap_.resortCities);
+    return search(snap->quebecCities) || search(snap->eightCities) ||
+           search(snap->regionalForecasts) || search(snap->canadaCities) ||
+           search(snap->resortCities);
 }

@@ -125,7 +125,8 @@ bool TextRenderer::loadFontFile(FontId id, const std::string& path) {
     return true;
 }
 
-bool TextRenderer::init(const std::string& fontsDir) {
+bool TextRenderer::init(const std::string& fontsDir, bool use2027) {
+    use2027_ = use2027;
     if (FT_Init_FreeType(&ft_) != 0) {
         std::fprintf(stderr, "[TextRenderer] FT_Init_FreeType failed\n");
         return false;
@@ -145,10 +146,27 @@ bool TextRenderer::init(const std::string& fontsDir) {
 
     int loaded = 0;
     for (const auto& f : kFonts) {
-        if (loadFontFile(f.id, fontsDir + "/" + f.file)) loaded++;
+        const char* file = f.file;
+        if (use2027_) {
+            switch (f.id) {
+                case FontId::InterstateRegular: file = "Inter-Regular.woff"; break;
+                case FontId::InterstateBlack:
+                case FontId::HelveticaBlack: file = "Montserrat-Bold.woff"; break;
+                default: file = "Inter-Bold.woff"; break;
+            }
+        }
+        if (loadFontFile(f.id, fontsDir + "/" + file)) loaded++;
     }
     std::fprintf(stderr, "[TextRenderer] Loaded %d/9 broadcast fonts from %s\n", loaded, fontsDir.c_str());
-    return loaded > 0;
+    return use2027_ ? loaded == static_cast<int>(FontId::Count) : loaded > 0;
+}
+
+void TextRenderer::setFontSize(FT_Face face, FontId font, int size) const {
+    // Compensate for the 1620-to-1920 broadcast stretch, including the old condensed slots.
+    bool condensed = font == FontId::InterstateBlackCn || font == FontId::InterstateBoldCn ||
+                     font == FontId::HelveticaCnBold;
+    unsigned width = use2027_ ? static_cast<unsigned>(size * (condensed ? 0.78f : 0.88f) + 0.5f) : 0;
+    FT_Set_Pixel_Sizes(face, width, static_cast<FT_UInt>(size));
 }
 
 void TextRenderer::shutdown() {
@@ -237,7 +255,7 @@ TextRenderer::FontAtlas* TextRenderer::getAtlas(FontId font, int size) {
     if (it != atlases_.end()) return &it->second;
 
     FT_Face face = fonts_[fid].face;
-    FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(size));
+    setFontSize(face, font, size);
 
     FontAtlas atlas;
     atlas.texW = (size >= 90) ? 2048 : 1024;
@@ -274,7 +292,7 @@ const TextRenderer::Glyph* TextRenderer::getGlyph(FontId font, int size, uint32_
         }
     }
     FT_Face face = fonts_[fid].face;
-    FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(std::clamp(size, 8, 220)));
+    setFontSize(face, font, std::clamp(size, 8, 220));
 
     if (FT_Load_Char(face, cp, FT_LOAD_RENDER) != 0) {
         Glyph g;
@@ -361,14 +379,19 @@ void TextRenderer::drawLinePass(GLRenderer& r, const std::vector<uint32_t>& cps,
                                 float scaleX, float scaleY, float letterSpacing, Color col) {
     float penX = startX;
     FontAtlas* atlas = nullptr;
+    const float maxVisX = static_cast<float>(GLRenderer::LOGICAL_W) + 32.0f;
     for (size_t i = 0; i < cps.size(); ++i) {
+        if (penX > maxVisX) break;
         const Glyph* g = getGlyph(font, size, cps[i], atlas);
         if (!g || !atlas) continue;
         if (g->valid) {
             float gx = penX + g->bearingX * scaleX;
-            float gy = baselineY - g->bearingY * scaleY;
-            r.drawGlyphQuad(atlas->tex, gx, gy, g->w * scaleX, g->h * scaleY,
-                            g->u0, g->v0, g->u1, g->v1, col);
+            float gw = g->w * scaleX;
+            if (gx + gw >= -32.0f && gx <= maxVisX) {
+                float gy = baselineY - g->bearingY * scaleY;
+                r.drawGlyphQuad(atlas->tex, gx, gy, gw, g->h * scaleY,
+                                g->u0, g->v0, g->u1, g->v1, col);
+            }
         }
         penX += g->advance * scaleX + letterSpacing;
     }

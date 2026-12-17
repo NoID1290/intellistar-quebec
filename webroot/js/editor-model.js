@@ -129,7 +129,7 @@
             if (slide.slides !== undefined && (!Number.isInteger(slide.slides) || slide.slides < 1 || slide.slides > 100)) fail('Page count must be 1–100');
         }
         const appearance = config.appearanceSettings;
-        if (![2007, 2008, 2009, 2010, 2026].includes(Number(appearance.graphicsPackage))) fail('Unknown graphics package');
+        if (![2007, 2008, 2009, 2010, 2026, 2027].includes(Number(appearance.graphicsPackage))) fail('Unknown graphics package');
         if (!['2007', '2010', '2026'].includes(String(appearance.iconSet))) fail('Unknown icon set');
         if (!['auto', 'metric', 'imperial'].includes(appearance.units)) fail('Unknown unit system');
         if (appearance.vocalLanguage !== undefined && !['auto', 'fr', 'en'].includes(appearance.vocalLanguage)) fail('Unknown vocal language');

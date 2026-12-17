@@ -3,11 +3,11 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>IntelliStar 2026 - Visual Slide Reviewer</title>
+    <title>IntelliStar 2027 - Visual Slide Reviewer</title>
     <link rel="icon" type="image/x-icon" href="favicon.ico">
     <link rel="stylesheet" href="main.css">
     <div id="styles">
-        <link id="active-theme-stylesheet" rel="stylesheet" href="css/intellistar-32-2026.css">
+        <link id="active-theme-stylesheet" rel="stylesheet" href="css/intellistar-32-2027.css">
     </div>
 
     <style>
@@ -67,7 +67,7 @@
             gap: 10px;
         }
 
-        .badge-2026 {
+        .theme-badge {
             background: linear-gradient(90deg, #00d2ff, #0077ff);
             color: #ffffff;
             font-size: 13px;
@@ -88,7 +88,9 @@
 
         /* VERSION / THEME PICKER */
         .version-switcher {
-            padding: 14px 20px;
+            padding: 14px;
+            flex-wrap: wrap;
+            gap: 8px;
             background: rgba(0, 0, 0, 0.35);
             border-bottom: 1px solid rgba(255, 255, 255, 0.08);
             display: flex;
@@ -374,15 +376,16 @@
             <div class="sidebar-header">
                 <div class="sidebar-title">
                     <span>IntelliStar</span>
-                    <span class="badge-2026">2026 HD</span>
+                    <span class="theme-badge">2027 HD</span>
                 </div>
                 <div class="sidebar-sub">Revue visuelle complète des diapositives et ressources broadcast.</div>
             </div>
 
             <div class="version-switcher">
-                <span class="version-label">Thème Visual :</span>
+                <span class="version-label">Thème visuel</span>
                 <div class="version-buttons">
-                    <button class="ver-btn active" onclick="switchTheme(2026)">2026</button>
+                    <button class="ver-btn active" onclick="switchTheme(2027)">2027</button>
+                    <button class="ver-btn" onclick="switchTheme(2026)">2026</button>
                     <button class="ver-btn" onclick="switchTheme(2009)">2009</button>
                     <button class="ver-btn" onclick="switchTheme(2008)">2008</button>
                     <button class="ver-btn" onclick="switchTheme(2007)">2007</button>
@@ -1068,7 +1071,8 @@
                                 <div class="key wind-key"><span>CALME</span><img src="images/2026/windLegend.png?v=2" alt="Légende vents"><span>80+ KM/H</span></div>
                                 <div class="banner"></div>
                                 <div id="radarwind" style="display:none;"></div>
-                                <div style="position: absolute; top: 220px; left: 160px; right: 160px; bottom: 180px; border-radius: 16px; overflow: hidden; border: 2px solid rgba(0,229,255,0.4); box-shadow: 0 15px 40px rgba(0,0,0,0.8); background: #030814;">
+                                <div class="wind-cities"></div>
+                                <div class="legacy-wind-example" style="position: absolute; top: 220px; left: 160px; right: 160px; bottom: 180px; border-radius: 16px; overflow: hidden; border: 2px solid rgba(0,229,255,0.4); box-shadow: 0 15px 40px rgba(0,0,0,0.8); background: #030814;">
                                     <img src="images/maps/regional_map.png" style="width: 100%; height: 100%; object-fit: cover; filter: brightness(0.6) contrast(1.2);">
                                     <div style="position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 50%, rgba(0,229,255,0.2) 0%, rgba(14,165,233,0.1) 40%, transparent 80%); filter: blur(25px);"></div>
                                     <!-- City Dots and Wind Badges Preview -->
@@ -1115,20 +1119,21 @@
                             </div>
                         </div>
 
-                        <!-- 2026 Lower Display Line (LDL) -->
+                        <!-- Lower Display Line (LDL) -->
                         <div class="ldl-blue" id="ldl-container">
+                            <div class="horizon-strip" hidden><div class="horizon-ticker"><span>INFO ROUTIÈRE · R-138 : Chaussée sèche | Bonne visibilité   •   Pont Honoré-Mercier à Montréal   •   MISES À JOUR EN DIRECT</span></div><b>EN DIRECT</b></div>
                             <div class="logo"></div>
                             <div class="temptab"><span class="temp">24</span><span class="degree">°</span></div>
                             <div class="data-updated">Mise à jour | <span class="time-val">4:30<span class="ampm">PM</span></span></div>
                             <div class="time"><span>16:30 <span class="ampm">HNE</span></span></div>
                             <div class="template"></div>
                             <div class="observations">
-                                <div class="city-name">MONTRÉAL</div>
+                                <div class="city-name">MONTRÉAL<span class="city-dots" hidden><i class="active"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
                                 <div class="obs">
                                     <div class="obs-primary">
                                         <div class="icon" style="background-image: url(images/icons/2026/stills/Sun.mv.png);"></div>
-                                        <div class="tempobs">24°</div>
-                                        <div class="condtext">DÉGAGÉ</div>
+                                        <div class="tempobs">24°<span class="degree horizon-unit" hidden>C</span></div>
+                                        <div class="condtext">DÉGAGÉ<small hidden>Ressenti 24°</small></div>
                                     </div>
                                     <div class="obs-metrics">
                                         <div class="metrics-row row-1">
@@ -1146,7 +1151,7 @@
                                 </div>
                             </div>
                             <div class="crawl" style="display: none;">
-                                <div class="scroll">INTELLISTAR 2026 HD &bull; Bienvenue dans la nouvelle ère broadcast haute définition &bull; Prévisions précises 24h/24 &bull; Visitez meteo.gc.ca</div>
+                                <div class="scroll">INTELLISTAR HD &bull; Prévisions précises 24h/24 &bull; Visitez meteo.gc.ca</div>
                             </div>
                         </div>
                     </div>
@@ -1171,12 +1176,38 @@
 
     <script src="https://ajax.googleapis.com/ajax/libs/jquery/3.2.1/jquery.min.js"></script>
     <script src="js/quebec-boundary.js"></script>
+    <script src="js/wind-panel.js"></script>
     <script src="js/radar.js"></script>
     <script>
+        const appearanceSettings = { graphicsPackage: 2027 };
+        const sampleWind = [
+            ['Québec', 46.813, -71.211, 3, 0, 265],
+            ['Stoneham', 46.994, -71.365, 11, 48, 25],
+            ['Saint-Jean-Port-Joli', 47.217, -70.267, 32, 49, 45],
+            ['Saint-Raymond', 46.89, -71.84, 19, 46, 5],
+            ['Sainte-Marie', 46.438, -71.023, 20, 45, 345],
+            ['Donnacona', 46.68, -71.73, 19, 44, 330],
+            ['Baie-Saint-Paul', 47.443, -70.505, 6, 0, 65],
+            ['Montmagny', 46.982, -70.555, 23, 49, 15]
+        ].map(([name, lat, lon, speed, gusts, deg]) => ({ name, lat, lon, windRaw: { speed, deg }, gusts }));
+        const weatherInfo = { quebecCities: { cities: sampleWind } };
         window.locationConfig = {
             mainCity: { name: "Montréal", lon: -73.573, lat: 45.503 },
+            localDopplers: [{ name: 'Capitale-Nationale & Lévis', lat: 46.813, lon: -71.211, zoom: 9.2, cities: sampleWind }],
             vocalLanguage: "fr"
         };
+
+        async function previewWind() {
+            const visible = () => appearanceSettings.graphicsPackage === 2027 && SLIDES[currentSlideIdx].id === 'wind-map';
+            $('#radarwind, .wind-cities').toggle(visible());
+            if (!visible()) {
+                if (radarEngine.activeTarget === 'radarwind') stopWindMap();
+                return;
+            }
+            await addWindCities(0, locationConfig.localDopplers[0]);
+            await radarEngine.bakeBasemap(radarEngine.getLocationByKey('local_0'));
+            if (visible()) startWindMap('radarwind', 0);
+        }
 
         // SLIDE DEFINITIONS
         const SLIDES = [
@@ -1232,6 +1263,7 @@
             // Hide all slides
             $('.slides > div').hide();
             $(target.selector).show();
+            previewWind();
 
             // Update badge & sidebar highlights
             document.getElementById('current-slide-badge').innerText = target.name;
@@ -1339,21 +1371,24 @@
         function changeScale(val) {
             const scaler = document.getElementById('viewport-scaler');
             const wrapper = document.getElementById('canvas-wrapper');
+            const stretch = appearanceSettings.graphicsPackage === 2027 ? 1920 / 1620 : 1;
 
             if (val === 'fit') {
                 const availW = wrapper.clientWidth - 40;
                 const availH = wrapper.clientHeight - 40;
-                const scaleW = availW / 1620;
+                const scaleW = availW / (1620 * stretch);
                 const scaleH = availH / 1080;
-                const finalScale = Math.min(scaleW, scaleH);
-                scaler.style.transform = `scale(${finalScale})`;
-            } else {
-                scaler.style.transform = `scale(${val})`;
+                val = Math.min(scaleW, scaleH);
             }
+            scaler.style.transform = `scale(${val * stretch}, ${val})`;
         }
 
         // Switch Theme Stylesheet
         function switchTheme(year) {
+            appearanceSettings.graphicsPackage = year;
+            document.querySelector('.theme-badge').textContent = `${year} HD`;
+            changeScale(document.getElementById('scale-selector').value);
+            previewWind();
             const link = document.getElementById('active-theme-stylesheet');
             link.href = `css/intellistar-32-${year}.css`;
 
@@ -1361,7 +1396,7 @@
             $(`.ver-btn:contains('${year}')`).addClass('active');
 
             // Swap icon paths in slides based on theme
-            const iconDir = year === 2026 ? '2026' : (year >= 2010 ? '2010' : '2007');
+            const iconDir = year >= 2026 ? '2026' : (year >= 2010 ? '2010' : '2007');
             $('.slides .icon, .map-cities .icon, .almanac .sunrise-icon, .almanac .sunset-icon').each(function() {
                 const bg = $(this).css('background-image');
                 if (bg && bg.includes('/icons/')) {
@@ -1425,6 +1460,7 @@
 
         // Initialize on load
         $(document).ready(() => {
+            $('.horizon-ticker span').clone().attr('aria-hidden', 'true').appendTo('.horizon-ticker');
             initSidebar();
             showSlide(0);
             changeScale('fit');

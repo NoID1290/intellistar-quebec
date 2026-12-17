@@ -39,7 +39,7 @@ public:
 
     // Begin/end a logical 1620x1080 frame rendered to an internal FBO, then blitted stretched to 16:9
     void beginFrame(Color clearColor = Color::hex(0x030a16));
-    void endFrame(bool blitToScreen = true);
+    void endFrame(bool blitToScreen = true, bool flipForReadback = false);
 
     // Optional readback of final stretched RGBA frame (for screenshots or FFmpeg piping)
     bool readbackRGBA(std::vector<uint8_t>& outRgba, int& outW, int& outH);
@@ -57,8 +57,14 @@ public:
                          float borderWidth = 0.0f, Color borderColor = Color::rgba(0,0,0,0),
                          bool horizontalGrad = false);
 
-    // 2026 Sapphire Glass specular sweep + breathing border
-    void drawGlassOverlay(float x, float y, float w, float h, float radius, float timeSec, float alpha = 1.0f, bool severe = false);
+    // Broadcast GPU effects (zero layout impact)
+    void drawDropShadow(float x, float y, float w, float h, float radius,
+                        float spread = 24.0f, float offsetY = 10.0f, float alpha = 0.45f);
+    void drawGlassOverlay(float x, float y, float w, float h, float radius,
+                          float timeSec, float alpha = 1.0f, bool severe = false);
+    // weatherMood: 0=Clear/Sun, 1=Default/Cloud, 2=Rain, 3=Snow/Ice, 4=Severe/Bulletin
+    void drawBroadcastBackdrop(float timeSec, int weatherMood = 1, float alpha = 1.0f);
+    void drawVignette(float strength = 0.28f);
 
     // Radial gradient circle / ellipse (aura, wind field, snow contour, ambient pulse)
     void drawRadialGlow(float cx, float cy, float rx, float ry, Color innerColor, Color outerColor);
@@ -76,9 +82,11 @@ public:
     void drawGlyphQuad(GLuint atlasTex, float x, float y, float w, float h,
                        float u0, float v0, float u1, float v1, Color color);
 
-    // Vectors (lines, polylines, filled polygons, circles)
+    // Vectors (lines, polylines, tapered trails, filled polygons, circles)
     void drawLine(float x0, float y0, float x1, float y1, float width, Color color);
     void drawPolyline(const std::vector<Vec2>& pts, float width, Color color, bool closed = false);
+    void drawTaperedPolyline(const std::vector<Vec2>& pts, float tailWidth, float headWidth,
+                             Color tailColor, Color headColor);
     void drawFilledPolygon(const std::vector<Vec2>& pts, Color color);
     void drawCircle(float cx, float cy, float radius, Color fillColor,
                     float borderWidth = 0.0f, Color borderColor = Color::rgba(0,0,0,0));
@@ -116,6 +124,12 @@ private:
     GLuint progRadial_ = 0;
     GLuint progColor_ = 0;
     GLuint progBlit_ = 0;
+    GLuint progGlass_ = 0;
+    GLuint progShadow_ = 0;
+    GLuint progBackdrop_ = 0;
+    GLuint progVignette_ = 0;
+
+    bool lastOutputFlipped_ = false;
 
     // Reusable VAO/VBO
     GLuint quadVao_ = 0;

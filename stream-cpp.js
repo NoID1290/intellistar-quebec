@@ -365,38 +365,8 @@ function createCppBackend(options, dependencies = {}) {
       cleanOldHlsFiles(hls.directory, hls.playlistName);
     }
 
-    // 3. Spawn sink process FIRST (binds UDP audio socket + reads RGBA from stdin)
-    if (options.output === 'ndi') {
-      const ndiArgs = [
-        '--name', options.ndiName,
-        '--width', String(options.encoding.width),
-        '--height', String(options.encoding.height),
-        '--fps', String(options.encoding.fps),
-        '--pixfmt', 'rgbx',
-        '--audio-port', String(options.audioPort),
-      ];
-      log(`Spawning NDI bridge "${options.ndiName}" (UDP audio :${options.audioPort})...`);
-      sinkChild = spawn(options.ndiBridgePath, ndiArgs, {
-        cwd: options.appDir,
-        env,
-        stdio: ['pipe', 'ignore', 'pipe'],
-      });
-      attachLogs(sinkChild, 'ndi-bridge');
-    } else {
-      const ffArgs = buildFfmpegArgs(options, hls, session, youtubeRtmpUrl);
-      log(`Spawning FFmpeg VAAPI encoder (${options.output.toUpperCase()} | ${options.vaapiDevice})...`);
-      sinkChild = spawn(options.ffmpegPath, ffArgs, {
-        cwd: options.appDir,
-        env,
-        stdio: ['pipe', 'ignore', 'pipe'],
-      });
-      attachLogs(sinkChild, 'ffmpeg');
-    }
-
-    // Brief pause so sink opens UDP socket before GL starts pumping audio
-    await new Promise(r => setTimeout(r, 150));
-
-    // 4. Spawn Native C++ OpenGL renderer (intellistar-gl)
+    // 3. Spawn Native C++ OpenGL renderer (intellistar-gl) and attach its stdout
+    //    directly to sinkChild's stdin via OS kernel pipe (zero Node.js userspace copying!).
     const glArgs = [
       '--app-dir', options.appDir,
       '--api-url', `http://127.0.0.1:${options.port}`,
@@ -418,10 +388,35 @@ function createCppBackend(options, dependencies = {}) {
     });
     attachLogs(glChild, 'intellistar-gl');
 
-    // Pipe raw RGBA frames from intellistar-gl -> sink (ndi-bridge or ffmpeg)
+    // 4. Spawn sink process immediately inheriting glChild.stdout as FD 0 (zero-copy OS pipe)
+    if (options.output === 'ndi') {
+      const ndiArgs = [
+        '--name', options.ndiName,
+        '--width', String(options.encoding.width),
+        '--height', String(options.encoding.height),
+        '--fps', String(options.encoding.fps),
+        '--pixfmt', 'rgbx',
+        '--audio-port', String(options.audioPort),
+      ];
+      log(`Spawning NDI bridge "${options.ndiName}" (UDP audio :${options.audioPort}, direct kernel pipe)...`);
+      sinkChild = spawn(options.ndiBridgePath, ndiArgs, {
+        cwd: options.appDir,
+        env,
+        stdio: [glChild.stdout, 'ignore', 'pipe'],
+      });
+      attachLogs(sinkChild, 'ndi-bridge');
+    } else {
+      const ffArgs = buildFfmpegArgs(options, hls, session, youtubeRtmpUrl);
+      log(`Spawning FFmpeg VAAPI encoder (${options.output.toUpperCase()} | ${options.vaapiDevice}, direct kernel pipe)...`);
+      sinkChild = spawn(options.ffmpegPath, ffArgs, {
+        cwd: options.appDir,
+        env,
+        stdio: [glChild.stdout, 'ignore', 'pipe'],
+      });
+      attachLogs(sinkChild, 'ffmpeg');
+    }
+
     glChild.stdout.on('error', () => {});
-    sinkChild.stdin.on('error', () => {});
-    glChild.stdout.pipe(sinkChild.stdin);
 
     const handleUnexpectedExit = (name, code, signal) => {
       if (stopping) return;

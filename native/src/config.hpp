@@ -51,9 +51,13 @@ struct AppearanceSettings {
     std::string iconSet = "2026";
     std::string ldlType = "observations"; // "observations" | "both"
     bool ldlVisible = true;
+    bool circulationVisible = true;
+    std::string circulationFeedUrl =
+        "https://www.quebec511.info/Diffusion/Rss/GenererRss.aspx?regn=13000&routes=10;13;15;19;20;25;40;112;117;125;134;136;138;335;520&lang=fr";
     bool smoothRadar = false;
     int startupTimeMs = 4000;
-    int graphicsPackage = 2026; // 2007, 2008, 2009, 2010, 2026
+    int graphicsPackage = 2027; // 2007, 2008, 2009, 2010, 2026, 2027
+    bool is2027() const { return graphicsPackage == 2027; }
     std::string units = "metric"; // "metric" | "imperial" | "auto"
     std::string vocalLanguage = "fr"; // "fr" | "en"
     std::string version = "1.2";

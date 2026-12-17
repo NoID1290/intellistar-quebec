@@ -53,7 +53,7 @@ struct TextStyle {
 
 class TextRenderer {
 public:
-    bool init(const std::string& fontsDir);
+    bool init(const std::string& fontsDir, bool use2027);
     void shutdown();
 
     // Measure single-line width in logical pixels
@@ -114,6 +114,8 @@ private:
     static std::vector<uint32_t> decodeUtf8(const std::string& s);
 
     FT_Library ft_ = nullptr;
+    bool use2027_ = false;
+    void setFontSize(FT_Face face, FontId font, int size) const;
     LoadedFont fonts_[static_cast<size_t>(FontId::Count)];
     std::map<std::pair<int, int>, FontAtlas> atlases_;
 };

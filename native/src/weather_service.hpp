@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -190,6 +191,8 @@ struct WeatherSnapshot {
     OutdoorActivityData outdoor;
 
     std::vector<WeatherAlert> activeAlerts;
+    std::vector<std::string> circulationItems;
+    bool circulationFetchedOk = false;
 };
 
 struct RemoteControlCallbacks {
@@ -217,6 +220,7 @@ public:
     void clearAlertTest();
 
     WeatherSnapshot snapshot() const;
+    std::shared_ptr<const WeatherSnapshot> snapshotPtr() const;
 
     // Icon helpers (matching extras.js getIcon)
     std::string resolveIconPath(int iconCode, const std::string& type, const std::string& size = "large") const;
@@ -278,6 +282,7 @@ private:
     void fetchAlmanacAndPrecip(WeatherSnapshot& snap);
     void fetchAirQuality(WeatherSnapshot& snap);
     void fetchAlerts(WeatherSnapshot& snap);
+    void fetchCirculation(WeatherSnapshot& snap);
     void applySuppressionRulesLocked(std::vector<WeatherAlert>& alerts) const;
     std::vector<WeatherAlert> buildTestAlerts(const std::string& mode, const std::string& type, int durationSec) const;
 
@@ -304,7 +309,7 @@ private:
 
     // Snapshot & alert filter state
     mutable std::mutex snapMu_;
-    WeatherSnapshot snap_;
+    std::shared_ptr<const WeatherSnapshot> snapPtr_ = std::make_shared<WeatherSnapshot>();
     std::vector<WeatherAlert> rawFetchedAlerts_;
     std::vector<SuppressionRule> suppressionRules_;
     int64_t filterVersion_ = 0;

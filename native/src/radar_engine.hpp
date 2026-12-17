@@ -45,10 +45,15 @@ public:
 
     // Activate a map region & layer for rendering (kicks off async background tile/WMS fetch if not cached)
     void activate(const MapRegionSpec& region, RadarLayerType layer, const std::vector<WeatherAlert>* alerts = nullptr);
+    void prefetch(const MapRegionSpec& region, RadarLayerType layer);
     void deactivate();
 
-    // Render active map at 60fps (full 1620x1080 background + overlays + city pins + particles)
+    // Render active map at any FPS (full 1620x1080 background + overlays + city pins + particles)
     void render(GLRenderer& r, TextRenderer& tr, AssetManager& assets, float dtSec, float totalTimeSec);
+    void drawWindPanel(GLRenderer& r, TextRenderer& tr, float alpha) const;
+
+    // Current radar/satellite loop telemetry for HUD timeline bar
+    void getLoopProgress(int& outIdx, int& outTotal, int64_t& outFrameEpochSec) const;
 
     // Helper to build MapRegionSpec for localDoppler index (0..11) or regional
     MapRegionSpec getLocalRegion(int idx) const;
@@ -73,6 +78,7 @@ private:
         int windSpeedKmh = 12;
         double windDirDeg = 240.0;
         int windGustsKmh = 0;
+        bool hasWindData = false;
         // Snow data
         int snowCm = 0;
     };
@@ -80,24 +86,27 @@ private:
     struct WindParticle {
         float x = 0, y = 0;
         std::vector<Vec2> trail;
-        int age = 0;
-        int maxLife = 60;
+        float ageSec = 0.0f;
+        float maxLifeSec = 3.2f;
+        float trailSampleAcc = 0.0f;
         float speedMult = 1.0f;
     };
 
     struct SnowFlake {
         float x = 0, y = 0;
         float size = 2.0f;
-        float speedY = 1.5f;
+        float speedY = 55.0f; // px/sec (framerate-independent)
         float phase = 0.0f;
         float alpha = 0.7f;
+        bool foreground = false;
     };
 
     struct PendingUpload {
         std::string cacheKey;
         DecodedImage img;
-        int frameIdx = -1; // >=0 for WMS frames, -1 for basemap
+        int frameIdx = -1; // >=0 for WMS frames, -1 for basemap, -2 for WMS fetch completion marker
         std::string layerKey;
+        int64_t timestampSec = 0;
     };
 
     struct LayerFrames {
@@ -133,6 +142,9 @@ private:
     TileBounds activeBounds_;
     RadarLayerType activeLayer_ = RadarLayerType::Radar;
     float slideElapsedSec_ = 0.0f;
+    int lastLoopIdx_ = 0;
+    int lastLoopTotal_ = 0;
+    int64_t lastLoopEpochSec_ = 0;
     std::vector<PlacedCity> placedCities_;
     std::vector<WeatherAlert> activeAlerts_;
 
@@ -147,7 +159,11 @@ private:
 
     // Wind & snow fetched per-city values (keyed by regionKey)
     std::mutex envMu_;
-    std::unordered_map<std::string, std::vector<PlacedCity>> windCityCache_;
+    struct WindObservations {
+        std::vector<PlacedCity> cities;
+        int64_t fetchedAtMs;
+    };
+    std::unordered_map<std::string, WindObservations> windCityCache_;
     std::unordered_map<std::string, std::vector<PlacedCity>> snowCityCache_;
 
     // Particles
@@ -157,10 +173,14 @@ private:
     // Quebec provincial boundary rings
     std::vector<GeoRing> quebecRings_;
 
-    // Background worker threads tracked cleanly
+    // Background worker threads tracked and pruned cleanly on completion
+    struct TrackedThread {
+        std::shared_ptr<std::atomic<bool>> done;
+        std::thread thread;
+    };
     std::atomic<bool> alive_{true};
     std::mutex threadMu_;
-    std::vector<std::thread> bgThreads_;
+    std::vector<TrackedThread> bgThreads_;
     void spawnBg(std::function<void()> fn);
     void pruneFinishedThreads();
 };

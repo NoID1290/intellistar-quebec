@@ -1897,7 +1897,7 @@ function normalizeCity(c) {
 }
 
 // Filter, project, and place cities with screen bound checks, banner/ticker clearance, and 2D bounding box collision detection
-function resolvePlacements(sourceCities, loc, maxCities = 12) {
+function resolvePlacements(sourceCities, loc, maxCities = 12, windPanel = false) {
   if (!sourceCities || sourceCities.length === 0 || !loc) return [];
   const placed = [];
   const seenNames = new Set();
@@ -1927,7 +1927,7 @@ function resolvePlacements(sourceCities, loc, maxCities = 12) {
 
     // Header Banner clearance: in top area (y < 235), the slide title banner is displayed.
     // Do not place cities underneath this banner.
-    if (y < 235) continue;
+    if (windPanel ? x < 474 : y < 235) continue;
 
     // Bottom Ticker clearance: below y = 835, the lower display bar / crawl ticker is displayed.
     if (y > 835) continue;
@@ -1936,7 +1936,8 @@ function resolvePlacements(sourceCities, loc, maxCities = 12) {
     if (x < 35 || x > 1560 || y < 65) continue;
 
     // Estimate label width based on font size ~24px (approx 14.5px per char + 20px padding)
-    const labelWidth = Math.ceil(city.name.length * 14.5) + 20;
+    const labelWidth = windPanel ? Math.max(240, city.name.length * 16 + 20) : Math.ceil(city.name.length * 14.5) + 20;
+    const halfHeight = windPanel ? 34 : 14;
 
     // Helper to test 2D bounding box overlap against all previously placed items
     function boxCollides(candidateBox) {
@@ -1956,23 +1957,23 @@ function resolvePlacements(sourceCities, loc, maxCities = 12) {
     let side = 'right';
     let box = {
       x1: x - 6,
-      y1: y - 14,
+      y1: y - halfHeight,
       x2: x + 10 + labelWidth,
-      y2: y + 14,
+      y2: y + halfHeight,
     };
 
     // If Option 1 goes past screen margin or collides, try Option 2: Label to the left of the dot
     if (box.x2 > 1585 || boxCollides(box)) {
       const boxLeft = {
         x1: x - 12 - labelWidth,
-        y1: y - 14,
+        y1: y - halfHeight,
         x2: x + 6,
-        y2: y + 14,
+        y2: y + halfHeight,
       };
-      if (boxLeft.x1 >= 30 && !boxCollides(boxLeft) && !(boxLeft.x1 < 920 && y < 235)) {
+      if (boxLeft.x1 >= (windPanel ? 460 : 30) && !boxCollides(boxLeft)) {
         side = 'left';
         box = boxLeft;
-      } else if (boxCollides(box)) {
+      } else if (windPanel || boxCollides(box)) {
         // Both sides collide; skip this secondary city to keep display clean and legible
         continue;
       }
@@ -2335,6 +2336,10 @@ function normalizeCityKey(s) {
   return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 }
 
+function windToKmh(value) {
+  return typeof isMetric === 'function' && !isMetric() ? Math.round(value * 1.609344) : value;
+}
+
 function findCityWindInWeatherInfo(city) {
   if (typeof weatherInfo === 'undefined' || !weatherInfo) return null;
   const targetName = normalizeCityKey(city.name);
@@ -2344,10 +2349,10 @@ function findCityWindInWeatherInfo(city) {
   if (weatherInfo.currentConditions && (targetName === mainName || targetName === '')) {
     const cc = weatherInfo.currentConditions;
     const rawSpeed = (cc.windRaw?.speed != null) ? Number(cc.windRaw.speed) : (parseInt(cc.wind, 10) || 0);
-    const speed = (typeof isMetric === 'function' && !isMetric()) ? Math.round(rawSpeed * 1.60934) : rawSpeed;
+    const speed = windToKmh(rawSpeed);
     const dir = (cc.windRaw?.deg != null) ? Number(cc.windRaw.deg) : cardinalToDegrees(cc.windRaw?.cardinal || cc.windRaw?.direction || cc.wind);
     const gusts = (cc.gusts && cc.gusts !== 'Aucune' && cc.gusts !== 'None') ? Number(cc.gusts) : 0;
-    return { speedKmH: speed, dirDeg: dir, gustsKmH: gusts };
+    return { speedKmH: speed, dirDeg: dir, gustsKmH: windToKmh(gusts) };
   }
 
   // 2. Check all loaded city arrays in weatherInfo
@@ -2366,10 +2371,10 @@ function findCityWindInWeatherInfo(city) {
       const itemName = normalizeCityKey(item.name || item.city);
       if (itemName && itemName === targetName) {
         const rawSpeed = (item.windRaw?.speed != null) ? Number(item.windRaw.speed) : (parseInt(item.wind, 10) || 0);
-        const speed = (typeof isMetric === 'function' && !isMetric()) ? Math.round(rawSpeed * 1.60934) : rawSpeed;
+        const speed = windToKmh(rawSpeed);
         const dir = (item.windRaw?.deg != null) ? Number(item.windRaw.deg) : cardinalToDegrees(item.windRaw?.cardinal || item.windRaw?.direction || item.wind);
         const gusts = (item.gusts && item.gusts !== 'Aucune' && item.gusts !== 'None') ? Number(item.gusts) : 0;
-        return { speedKmH: speed, dirDeg: dir, gustsKmH: gusts };
+        return { speedKmH: speed, dirDeg: dir, gustsKmH: windToKmh(gusts) };
       }
     }
   }
@@ -2421,9 +2426,9 @@ async function fetchWindDataForCities(cities) {
         if (!city || !feat) return;
         const obs = window.extractEcccObservation(feat);
         if (!obs || obs.windSpeed == null) return;
-        const speed = Math.round(Number(obs.windSpeed) || 0);
+        const speed = windToKmh(Math.round(Number(obs.windSpeed) || 0));
         const dirDeg = (obs.windDirection != null) ? Math.round(Number(obs.windDirection)) : cardinalToDegrees(obs.windDirectionCardinal);
-        const gusts = Math.round(Number(obs.windGust) || 0);
+        const gusts = windToKmh(Math.round(Number(obs.windGust) || 0));
         recordCityData(city, { speedKmH: speed, dirDeg: dirDeg, gustsKmH: gusts });
       });
     } catch (e) {}
@@ -2452,7 +2457,7 @@ async function fetchWindDataForCities(cities) {
         const items = Array.isArray(data) ? data : [data];
         items.forEach((item, idx) => {
           const obs = item && (item['v3-wx-observations-current'] || item);
-          if (!obs) return;
+          if (obs?.windSpeed == null) return;
           let city = null;
           if (item.id) {
             const [itemLat, itemLon] = item.id.split(',').map(Number);
@@ -2499,7 +2504,8 @@ async function fetchWindDataForCities(cities) {
         items.forEach((item, idx) => {
           const city = stillNeeded[idx];
           if (!city) return;
-          const speed = Math.round(Number(item?.current?.wind_speed_10m) || 0);
+          if (item?.current?.wind_speed_10m == null) return;
+          const speed = Math.round(Number(item.current.wind_speed_10m));
           const dirDeg = Math.round(Number(item?.current?.wind_direction_10m) || 0);
           const gusts = Math.round(Number(item?.current?.wind_gusts_10m) || 0);
           recordCityData(city, { speedKmH: speed, dirDeg: dirDeg, gustsKmH: gusts });
@@ -2532,7 +2538,7 @@ async function fetchWindDataForCities(cities) {
     const dirDeg = (refDir + dirOffset + 360) % 360;
     const gusts = (hash > 0.65) ? Math.round(speed + 8 + hash * 10) : 0;
 
-    recordCityData(city, { speedKmH: speed, dirDeg: dirDeg, gustsKmH: gusts });
+    recordCityData(city, { speedKmH: speed, dirDeg: dirDeg, gustsKmH: gusts, estimated: true });
   });
 
   radarEngine.windDataCache.set(cacheKey, { ts: now, data: results });
@@ -2588,12 +2594,17 @@ async function addWindCities(dopplerIdx = null, dConfig = null) {
     }
   }
 
-  const placedWind = resolvePlacements(source, loc, 10);
+  const horizon = typeof appearanceSettings !== 'undefined' && Number(appearanceSettings.graphicsPackage) === 2027;
+  const placedWind = resolvePlacements(source, loc, 10, horizon);
+  const map = horizon ? document.querySelector('.wind-map') : null;
+  if (map) map.querySelector('.wind-panel')?.remove();
 
   let windDataMap = {};
   try {
     windDataMap = await fetchWindDataForCities(placedWind);
-  } catch (e) {}
+  } catch (e) {
+    console.warn('[RadarEngine] Wind observations unavailable:', e);
+  }
 
   const isMet = (typeof isMetric === 'function') ? isMetric() : true;
 
@@ -2621,8 +2632,10 @@ async function addWindCities(dopplerIdx = null, dConfig = null) {
     c.windSpeed = speed;
     c.windDirDeg = dirDeg;
     c.windGusts = gusts;
+    c.estimated = !wInfo || wInfo.estimated || wInfo.speedKmH == null || wInfo.dirDeg == null;
+    if (horizon && c.estimated) continue;
 
-    let formattedSpeed = isMet ? `${speed} km/h` : `${Math.round(speed / 1.609)} mph`;
+    let formattedSpeed = isMet ? `${speed} km/h` : `${Math.round(speed / 1.609344)} mph`;
     c.windFormatted = formattedSpeed;
 
     const word = (typeof numToWord === 'function' && numToWord(i)) ? numToWord(i) : `city-${i}`;
@@ -2631,7 +2644,7 @@ async function addWindCities(dopplerIdx = null, dConfig = null) {
     // Wind blowing direction ("towards") is (dirDeg + 180) % 360.
     // Using an upward arrow '↑' (0° / North), rotating by flowDir points exactly where the wind is blowing.
     const arrowDeg = (dirDeg + 180) % 360;
-    const gustHtml = (gusts > speed && gusts >= 25) ? `<span class="city-gust-badge">RAF ${gusts}</span>` : '';
+    const gustHtml = (gusts > speed && gusts >= 25) ? `<span class="city-gust-badge">Raf. ${isMet ? gusts : Math.round(gusts / 1.609344)}</span>` : '';
 
     $('.wind-cities').append(`
       <div class="radar-city wind-city ${word} ${sideClass}" style="top: ${c.y}px; left: ${c.x}px;">
@@ -2661,6 +2674,7 @@ async function addWindCities(dopplerIdx = null, dConfig = null) {
   }
 
   radarEngine.activeWindCities = placedWind;
+  if (map) renderWindPanel(map, dConfig?.name, placedWind, isMet);
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -3423,6 +3437,7 @@ if (typeof module !== 'undefined' && module.exports) {
     addSatelliteCities,
     addSnowCities,
     addWindCities,
+    resolvePlacements,
     fetchSnowAccumulationForCities,
     fetchWindDataForCities
   };

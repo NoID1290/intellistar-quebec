@@ -11,9 +11,11 @@
 
 #include <SDL2/SDL.h>
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -70,7 +72,9 @@ private:
     void mixAudio(float* outStereo, int numFrames);
     void discoverMusicTracks();
     void musicLoaderLoop();
+    void voiceLoaderLoop();
     void udpAudioPumpLoop();
+    void pruneFinishedTtsLocked();
 
     AppConfig& cfg_;
     SDL_AudioDeviceID devId_ = 0;
@@ -111,7 +115,23 @@ private:
     std::unordered_map<std::string, VocalEntry> precip_;
     std::unordered_map<int, VocalEntry> shortcastByCode_;
 
-    // Async TTS worker threads
+    // Async voice clip loader (keeps disk I/O + WAV decode completely off the GL render thread)
+    struct VoiceClipJob {
+        uint64_t gen = 0;
+        std::vector<std::string> filePaths;
+    };
+    std::atomic<uint64_t> voiceGen_{0};
+    std::mutex voiceJobMu_;
+    std::condition_variable voiceJobCv_;
+    bool hasVoiceJob_ = false;
+    VoiceClipJob pendingVoiceJob_;
+    std::thread voiceLoaderThread_;
+
+    // Async TTS worker threads (pruned on completion to prevent thread stack leaks)
+    struct TrackedThread {
+        std::shared_ptr<std::atomic<bool>> done;
+        std::thread thread;
+    };
     std::mutex ttsThreadMu_;
-    std::vector<std::thread> ttsThreads_;
+    std::vector<TrackedThread> ttsThreads_;
 };

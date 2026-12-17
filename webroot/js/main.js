@@ -68,6 +68,7 @@ const HOT_RELOAD_SCRIPTS = [
     'js/vocallocal.js',
     'js/settings.js',
     'js/newlocation.js',
+    'js/wind-panel.js',
     'js/radar.js',
     'js/ldl.js',
     'js/slides.js'

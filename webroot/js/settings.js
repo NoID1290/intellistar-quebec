@@ -57,7 +57,7 @@ function syncSettingsUI() {
     if (appearanceSettings.graphicsPackage) {
         if (appearanceSettings.graphicsPackage == 2010 || appearanceSettings.graphicsPackage == "2010") {
             appearanceSettings.iconSet = "2010";
-        } else if (appearanceSettings.graphicsPackage == 2026 || appearanceSettings.graphicsPackage == "2026") {
+        } else if (Number(appearanceSettings.graphicsPackage) >= 2026) {
             appearanceSettings.iconSet = "2026";
         }
         versionsChanger(appearanceSettings.graphicsPackage);
@@ -990,10 +990,11 @@ function locationSearch(id){
 }
 
 function versionsChanger(version){
+    version = Number(version);
     appearanceSettings.graphicsPackage = version;
     let versionHex;
     $(".versionstext").text("Version : " + version);
-    $("#versions2007 div, #versions2008 div, #versions2009 div, #versions2010 div, #versions2026 div").css('color', '');
+    $(".versionsbutton div").css('color', '');
     $(`#versions${version} div`).css('color', 'red');
     switch(version){
         case 2007:
@@ -1017,9 +1018,10 @@ function versionsChanger(version){
             versionHex = "#171717";
             $('.changecolor').css('color', versionHex);
             break;
+        case 2027:
         case 2026:
             appearanceSettings.iconSet = '2026';
-            versionHex = "#0a192f";
+            versionHex = version === 2027 ? "#0B253A" : "#0a192f";
             $('.changecolor').css('color', versionHex);
             break;
         default:

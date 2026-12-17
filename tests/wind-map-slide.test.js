@@ -4,6 +4,40 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { windHighlights } = require('../webroot/js/wind-panel');
+
+test('Horizon ranks up to six observed gusts without reordering the map or reporting estimates', () => {
+    const stations = [31, 54, 65, 32, 37, 51, 48].map((windGusts, i) => ({
+        name: `Station ${i}`, windSpeed: 16, windGusts
+    }));
+    stations.push({ name: 'Estimate', windSpeed: 50, windGusts: 80, estimated: true });
+    stations.push({ name: 'Steady', windSpeed: 70, windGusts: 0 });
+    const panel = windHighlights(stations, false);
+    assert.deepEqual(panel.rows.map(r => r.name), [2, 1, 5, 6, 4, 3].map(i => `Station ${i}`));
+    assert.equal(panel.rows[0].value, '10 mph · Raf. 40');
+    assert.equal(panel.summary, 'Rafales jusqu’à 40 mph à Station 2');
+    assert.equal(panel.limit, '50+ mph');
+    assert.equal(stations[0].name, 'Station 0');
+});
+
+test('Horizon distinguishes calm observations from missing wind data', () => {
+    const calm = windHighlights([{ name: 'Lévis', windSpeed: 0, windGusts: 0 }], true);
+    assert.equal(calm.heading, 'VENTS SOUTENUS');
+    assert.equal(calm.rows[0].value, '0 km/h');
+    const missing = windHighlights([{ name: 'Lévis', estimated: true, windSpeed: 12 }], true);
+    assert.deepEqual(missing.rows, []);
+    assert.match(missing.summary, /indisponibles/);
+});
+
+test('Horizon wind pins use the former banner space but clear the rail, ticker and other badges', () => {
+    const { resolvePlacements } = require('../webroot/js/radar');
+    const pin = (name, dotLeftPos, dotTopPos) => ({ name, dotLeftPos, dotTopPos });
+    const cities = [pin('A', 520, 115), pin('B', 370, 360), pin('C', 525, 155),
+        pin('D', 1500, 700), pin('E', 850, 900)];
+    const placed = resolvePlacements(cities, {}, 10, true);
+    assert.deepEqual(placed.map(c => [c.name, c.side]), [['A', 'right'], ['D', 'left']]);
+    assert.deepEqual(resolvePlacements(cities, {}).map(c => c.name), ['B', 'D']);
+});
 
 test('Wind map (Champ des Vents) slide layout, streamflow engine, legend, and regional pairing', async (t) => {
     const rootDir = path.join(__dirname, '..');

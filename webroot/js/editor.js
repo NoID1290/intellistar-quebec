@@ -199,7 +199,7 @@
                 } else appendObjectFields(details, value, fullPath);
                 panel.append(details);
             } else {
-                const choices = { graphicsPackage: [2026, 2009, 2008, 2007, 2010], iconSet: ['2026', '2010', '2007'], units: ['metric', 'imperial', 'auto'], source: ['local', 'spotify'], ldlType: ['observations', 'both'] }[key];
+                const choices = { graphicsPackage: [2027, 2026, 2009, 2008, 2007, 2010], iconSet: ['2026', '2010', '2007'], units: ['metric', 'imperial', 'auto'], source: ['local', 'spotify'], ldlType: ['observations', 'both'] }[key];
                 panel.append(field(key, value, v => change(() => set(preset.config, fullPath, typeof value === 'number' ? Number(v) : v), false), { choices, multiline: typeof value === 'string' && value.length > 100 }));
             }
         });
@@ -330,6 +330,14 @@
         }
         fillCities(main);
         const theme = Number(preset.config.appearanceSettings.graphicsPackage);
+        if (theme === 2027 && activeClass === 'wind-map') {
+            const index = descriptor().function === 'canadaVents' ? 9 : Number(descriptor().function.match(/\d+$/)?.[0] || 1) - 1;
+            const region = preset.config.locationSettings.localDopplers?.[index];
+            const samples = (region?.cities || []).slice(0, 6).map((city, i) => ({
+                name: city.name, windSpeed: 28 - i, windGusts: 47 - i
+            }));
+            renderWindPanel(main.querySelector('.wind-map'), region?.name, samples, preset.config.appearanceSettings.units !== 'imperial');
+        }
         const themeURL = `css/intellistar-32-${theme === 2010 ? 2009 : theme}.css`;
         const link = frameDocument.querySelector('#canvas-theme');
         if (link.getAttribute('href') !== themeURL) { link.onload = () => { updateSelection(); renderInspector(); }; link.setAttribute('href', themeURL); }

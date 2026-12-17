@@ -8,7 +8,7 @@
     <link rel="icon" type="image/x-icon" href="favicon.ico">
     <link rel="stylesheet" href="main.css">
     <div id="styles">
-        <link rel="stylesheet" href="css/intellistar-32-2026.css">
+        <link rel="stylesheet" href="css/intellistar-32-2027.css">
     </div>
 
     <link rel="preload" as="image" href="images/LDL.png">
@@ -61,6 +61,7 @@
     <script type="text/javascript" src="js/settings.js"></script>
     <script type="text/javascript" src="js/newlocation.js"></script>
     <script type="text/javascript" src="js/quebec-boundary.js"></script>
+    <script src="js/wind-panel.js"></script>
     <script type="text/javascript" src="js/radar.js"></script>
     <script type="text/javascript" src="js/ldl.js"></script>
     <script type="text/javascript" src="js/slides.js"></script>
@@ -933,6 +934,7 @@
             </div>
         </div>
         <div class="ldl-blue" style="display: none;">
+            <div class="horizon-strip" hidden><div class="horizon-ticker"><span></span></div><b>EN DIRECT</b></div>
             <div class="logo"></div>
             <div class="weathercomlogo"></div>
             <div class="flare" style="background-image: url(images/blueldl/flare.png);"></div>
@@ -1067,6 +1069,9 @@
                 </button>
                 <button id="versions2026" class="versionsbutton" onclick="versionsChanger(2026)">
                     <div>2026</div>
+                </button>
+                <button id="versions2027" class="versionsbutton" onclick="versionsChanger(2027)">
+                    <div>2027</div>
                 </button>
             </div>
             <div class="songs changecolor" style="color: #171717;">

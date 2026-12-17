@@ -762,11 +762,13 @@ function renderBluePrimary($obs, city) {
         "text-overflow": "clip"
     });
 
-    // Auto-fit check: if rendered width exceeds available space (420px), progressively step down font size
+    var horizon = Number(appearanceSettings.graphicsPackage) === 2027;
+    var maxCityWidth = horizon ? 265 : 420;
+    var minCitySize = horizon ? 16 : 18;
     var el = $name[0];
-    if (el && el.scrollWidth > 420) {
+    if (el && el.scrollWidth > maxCityWidth) {
         var currentSize = fontSize;
-        while (currentSize > 18 && el.scrollWidth > 420) {
+        while (currentSize > minCitySize && el.scrollWidth > maxCityWidth) {
             currentSize -= 1;
             $name.css({ "font-size": `${currentSize}px` });
         }
@@ -778,6 +780,7 @@ function renderBluePrimary($obs, city) {
     // Temp
     var tempVal = (city.temp !== "" && city.temp !== undefined) ? `${city.temp}<span class="degree">°</span>` : "";
     $obs.find(".tempobs").html(tempVal);
+    if (horizon && tempVal) $obs.find(".tempobs .degree").append(isMetric() ? 'C' : 'F');
 
     // Condition text
     var condText = city.cond || "";
@@ -919,6 +922,23 @@ function blueLDLObs(){
     $obs.show();
     $obs.stop(true, true).fadeTo(180, 0, function() {
         renderBluePrimary($obs, city);
+        if (Number(appearanceSettings.graphicsPackage) === 2027) {
+            var strip = $('.horizon-ticker');
+            var report = cities.map(c => `${c.name} : ${c.temp}° ${c.cond || ''}`).join('   •   ');
+            if (strip.children().first().text() !== report) {
+                var item = $('<span>').text(report);
+                strip.empty().append(item, item.clone().attr('aria-hidden', 'true'));
+            }
+            var count = Math.min(cities.length, 12);
+            var dots = Array.from({ length: count }, (_, i) => {
+                var dot = document.createElement('i');
+                if (i === (blueCityIndex - 1) % count) dot.className = 'active';
+                return dot;
+            });
+            $obs.find('.city-name').append($('<span class="city-dots">').append(dots));
+            var feels = city.feelslike?.val;
+            if (feels != null && feels !== '') $obs.find('.condtext').append($('<small hidden>').text(`Ressenti ${feels}°`));
+        }
         $metrics.css("opacity", 1);
         renderAllMetrics($obs, city);
         $obs.fadeTo(220, 1);

@@ -40,8 +40,10 @@ A high-performance broadcast simulator of The Weather Channel's legendary **Inte
 - **Emergency Alert Crawl & Sirens**: Simulated Canadian emergency broadcast tests (Tornado, Amber Alert, Severe Thunderstorm, Quebec Civil Emergencies) with authentic dual-tone attention signals and ticker scrolls.
 - **REST API & CLI Dispatchers**: Trigger live emergency alerts programmatically via `node alert.js <type>` or HTTP endpoints (`/api/alert/trigger`).
 
-### 🎨 5. Modern Studio Editor & 2026 Visual Remaster
+### 🎨 5. Studio Editor & Broadcast Themes
 - **IntelliStar Studio Visual Editor**: Browser-based WYSIWYG broadcast editor (`http://localhost:7070/editor.html`) with drag-and-drop layer management, slide sequence customizer, named presets, and undo/redo.
+- **2027 Horizon** (default): Montserrat headings and Inter readings, navy panels, sky-blue highlights and rose gust badges. The wind map ranks up to six visible stations and excludes simulated fallback readings. The lower strip shows Québec 511 traffic in the native renderer when enabled, or city observations in the browser.
+- Select `2027` under **Settings → appearanceSettings → graphicsPackage** in Studio, save and apply, or try it at `http://localhost:7070/preview.html`. The theme uses the existing `2026` icon set. After updating native sources, run `npm run build:cpp` and restart the native renderer. Saved presets keep their selected package.
 - **2026 Sapphire Glass UI Theme**: Vector graphics remaster with crisp 1080p slide artwork, anti-aliased fonts, and smooth frame interpolation.
 - **Interactive Launcher**: GUI and terminal launcher with real-time system stats (CPU, GPU, RAM, thermals).
 

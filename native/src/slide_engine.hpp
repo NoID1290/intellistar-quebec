@@ -1,6 +1,6 @@
 #pragma once
 // Complete IntelliSTAR Broadcast Slide Engine + Lower Display Line (LDL) + Standby Screens
-// Exact 1620x1080 logical geometry, 2026 Sapphire Glass + Classic 2007-2010 support.
+// 1620x1080 logical geometry, 2027 Horizon, 2026 Sapphire Glass and Classic 2007-2010.
 
 #include "assets.hpp"
 #include "audio_engine.hpp"
@@ -10,9 +10,11 @@
 #include "text_renderer.hpp"
 #include "weather_service.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 enum class BroadcastMode {
@@ -41,7 +43,7 @@ public:
     void notifyAlertsChanged();
 
     std::string currentSlideName() const;
-    BroadcastMode mode() const { return mode_; }
+    BroadcastMode mode() const;
 
 private:
     struct ActiveSlide {
@@ -52,15 +54,18 @@ private:
         float durationSec = 8.0f;
     };
 
-    void rebuildPlaylist();
+    void rebuildPlaylist(const WeatherSnapshot& snap, bool preserveIndex = false);
+    void handleAlertsChangedLocked(const WeatherSnapshot& snap);
     void enterSlide(size_t playlistIdx, int pageIdx = 0);
     void advanceSlideOrPage();
 
     // Slide renderers (all in 1620x1080 logical space)
-    void renderBackground(GLRenderer& r, AssetManager& assets, bool bulletinBg);
+    void renderBackground(GLRenderer& r, AssetManager& assets, bool bulletinBg, int weatherMood = 1);
+    void renderAmbientParticles(GLRenderer& r, int weatherMood, float alpha);
     void renderHeader(GLRenderer& r, TextRenderer& tr, const std::string& title, float alpha);
     void renderBox(GLRenderer& r, AssetManager& assets, const std::string& boxPng,
                    float x, float y, float w, float h, float alpha, bool severe = false);
+    int resolveWeatherMood(const WeatherSnapshot& snap, bool bulletinBg) const;
 
     void renderCurrentConditions(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap, float alpha);
     void renderNearbyCities(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap, float alpha);
@@ -81,6 +86,7 @@ private:
 
     // Lower Display Line (LDL) + Standby screens
     void renderLDL(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap);
+    void renderSapphireLDLBackdrop(GLRenderer& r) const;
     void renderBlueLDL(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap);
     void renderAlertCrawlLDL(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap);
     void renderColorBars(GLRenderer& r, TextRenderer& tr);
@@ -97,8 +103,19 @@ private:
     BroadcastMode mode_ = BroadcastMode::Running;
     BroadcastMode modeBeforeOffline_ = BroadcastMode::Running;
     float totalTimeSec_ = 0.0f;
+    float lastDtSec_ = 1.0f / 60.0f;
     float bootElapsedSec_ = 0.0f;
     bool autoStartAfterBoot_ = true;
+
+    struct StudioMote {
+        float x = 0, y = 0;
+        float vx = 0, vy = 0;
+        float radius = 2.0f;
+        float phase = 0.0f;
+        float alpha = 0.15f;
+    };
+    std::vector<StudioMote> studioMotes_;
+    void initStudioMotes();
 
     std::vector<SlideOrderItem> playlist_;
     size_t playlistIdx_ = 0;
@@ -114,10 +131,27 @@ private:
     std::string customMsgText_;
     float customMsgX_ = 1620.0f;
 
+    // Circulation scrolling ticker state (top-left bar above LDL)
+    std::string circTickerText_;
+    int64_t circCacheEpochMs_ = -1;
+    size_t circCacheCount_ = 0;
+    bool circCacheReady_ = false;
+    bool circCacheOk_ = false;
+    float circTickerWidth_ = 0.0f;
+    float circLoopWidth_ = 0.0f;
+    float circScrollX_ = 16.0f;
+
     // Alert crawl state
     size_t alertCrawlIdx_ = 0;
     float alertCrawlX_ = 1620.0f;
     bool alertCrawlTonePlayed_ = false;
+    std::atomic<bool> alertsDirty_{false};
+    std::unordered_set<std::string> lastAlertKeys_;
+    std::string alertCrawlCacheKey_;
+    std::string alertCrawlHeader_;
+    int alertCrawlHeaderSz_ = 34;
+    std::string alertCrawlMsg_;
+    float alertCrawlWidth_ = 0.0f;
 
-    std::mutex cmdMu_;
+    mutable std::mutex cmdMu_;
 };

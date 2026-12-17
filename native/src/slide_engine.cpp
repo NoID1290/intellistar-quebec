@@ -6,11 +6,37 @@
 
 namespace {
 
-float smoothFade(float elapsed, float duration, float inSec = 0.22f, float outSec = 0.25f) {
+float easeOutCubic(float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    float inv = 1.0f - t;
+    return 1.0f - inv * inv * inv;
+}
+
+float smoothFade(float elapsed, float duration, float inSec = 0.30f, float outSec = 0.28f) {
     float a = 1.0f;
-    if (elapsed < inSec) a = std::clamp(elapsed / inSec, 0.0f, 1.0f);
-    if (elapsed > duration - outSec) a = std::min(a, std::clamp((duration - elapsed) / outSec, 0.0f, 1.0f));
+    if (elapsed < inSec) a = easeOutCubic(elapsed / inSec);
+    if (elapsed > duration - outSec) a = std::min(a, easeOutCubic((duration - elapsed) / outSec));
     return a;
+}
+
+// Subtle staggered micro-entrance offset (glides 10px into exact resting layout position in 0.38s)
+float entranceOffsetY(float elapsed, float delaySec = 0.0f, float distPx = 10.0f, float durSec = 0.36f) {
+    float p = easeOutCubic((elapsed - delaySec) / durSec);
+    return (1.0f - p) * distPx;
+}
+
+float entranceAlpha(float elapsed, float delaySec = 0.0f, float durSec = 0.30f) {
+    return easeOutCubic((elapsed - delaySec) / durSec);
+}
+
+std::string formatLocalHHMM(int64_t epochSec) {
+    if (epochSec <= 0) return "";
+    time_t t = static_cast<time_t>(epochSec);
+    struct tm loc{};
+    localtime_r(&t, &loc);
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%02d:%02d", loc.tm_hour, loc.tm_min);
+    return std::string(buf);
 }
 
 std::string formatClock12h(std::string& outAmPm) {
@@ -39,7 +65,48 @@ std::string formatIsoClock() {
 } // namespace
 
 SlideEngine::SlideEngine(AppConfig& cfg, WeatherService& weather, RadarEngine& radar, AudioEngine& audio)
-    : cfg_(cfg), weather_(weather), radar_(radar), audio_(audio) {}
+    : cfg_(cfg), weather_(weather), radar_(radar), audio_(audio) {
+    initStudioMotes();
+}
+
+void SlideEngine::initStudioMotes() {
+    studioMotes_.resize(28);
+    for (size_t i = 0; i < studioMotes_.size(); ++i) {
+        auto& m = studioMotes_[i];
+        m.x = static_cast<float>((i * 197 + 73) % GLRenderer::LOGICAL_W);
+        m.y = static_cast<float>((i * 131 + 41) % 940);
+        m.vx = 6.0f + static_cast<float>(i % 7) * 2.2f;
+        m.vy = -4.0f - static_cast<float>(i % 5) * 1.8f;
+        m.radius = (i % 5 == 0) ? (14.0f + static_cast<float>(i % 4) * 5.0f)
+                                : (2.2f + static_cast<float>(i % 4) * 1.4f);
+        m.phase = static_cast<float>(i) * 0.73f;
+        m.alpha = (i % 5 == 0) ? 0.055f : 0.14f;
+    }
+}
+
+int SlideEngine::resolveWeatherMood(const WeatherSnapshot& snap, bool bulletinBg) const {
+    if (bulletinBg) return 4;
+    std::string cond = TextRenderer::toLowerFr(snap.current.condition);
+    int code = snap.current.iconCode;
+    if (cond.find("neige") != std::string::npos || cond.find("poudrerie") != std::string::npos ||
+        cond.find("verglas") != std::string::npos || cond.find("grésil") != std::string::npos ||
+        cond.find("snow") != std::string::npos ||
+        (code >= 500 && code <= 1800 && code != 1100 && code != 1200) ||
+        (code >= 4100 && code <= 4300)) {
+        return 3; // Snow / Winter frost
+    }
+    if (cond.find("pluie") != std::string::npos || cond.find("averse") != std::string::npos ||
+        cond.find("orage") != std::string::npos || cond.find("bruine") != std::string::npos ||
+        cond.find("rain") != std::string::npos || code == 1100 || code == 1200 || code == 400 || code == 4000) {
+        return 2; // Rain / Storm
+    }
+    if (cond.find("soleil") != std::string::npos || cond.find("dégagé") != std::string::npos ||
+        cond.find("clair") != std::string::npos || cond.find("sunny") != std::string::npos ||
+        cond.find("clear") != std::string::npos || code == 3200 || code == 3400) {
+        return 0; // Clear / Sunny
+    }
+    return 1; // Default 2026 Sapphire
+}
 
 bool SlideEngine::parseIndexedSlide(const std::string& fn, const std::string& prefix, int& outIdx) {
     if (fn.rfind(prefix, 0) != 0) return false;
@@ -52,7 +119,9 @@ bool SlideEngine::parseIndexedSlide(const std::string& fn, const std::string& pr
 }
 
 void SlideEngine::init(bool startInStandbyColorBars) {
-    rebuildPlaylist();
+    auto snap = weather_.snapshotPtr();
+    rebuildPlaylist(*snap, false);
+    for (const auto& a : snap->activeAlerts) lastAlertKeys_.insert(a.key);
     if (startInStandbyColorBars) {
         mode_ = BroadcastMode::BootColorBars;
         autoStartAfterBoot_ = false;
@@ -64,9 +133,9 @@ void SlideEngine::init(bool startInStandbyColorBars) {
     }
 }
 
-void SlideEngine::rebuildPlaylist() {
+void SlideEngine::rebuildPlaylist(const WeatherSnapshot& snap, bool preserveIndex) {
+    std::string prevFn = preserveIndex ? curSlide_.fn : "";
     playlist_.clear();
-    auto snap = weather_.snapshot();
 
     // If alerts are active and bulletin enabled, prepend bulletin + bulletinMap
     if (cfg_.slides.bulletin && !snap.activeAlerts.empty()) {
@@ -91,13 +160,26 @@ void SlideEngine::rebuildPlaylist() {
     if (playlist_.empty()) {
         playlist_.push_back({"currentConditions", 1, 8000});
     }
+
+    if (preserveIndex && !prevFn.empty()) {
+        for (size_t i = 0; i < playlist_.size(); ++i) {
+            if (playlist_[i].function == prevFn) {
+                playlistIdx_ = i;
+                return;
+            }
+        }
+        if (playlistIdx_ >= playlist_.size()) {
+            playlistIdx_ = 0;
+        }
+    }
 }
 
 void SlideEngine::startForecast() {
     std::lock_guard<std::mutex> lk(cmdMu_);
     audio_.stopTestTone();
     mode_ = BroadcastMode::Running;
-    rebuildPlaylist();
+    auto snap = weather_.snapshotPtr();
+    rebuildPlaylist(*snap, false);
     audio_.startMusic();
     enterSlide(0, 0);
 }
@@ -179,28 +261,76 @@ void SlideEngine::clearCustomMessage() {
 }
 
 void SlideEngine::notifyAlertsChanged() {
-    std::lock_guard<std::mutex> lk(cmdMu_);
-    auto snap = weather_.snapshot();
-    alertCrawlIdx_ = 0;
-    alertCrawlX_ = GLRenderer::LOGICAL_W + 40.0f;
-    alertCrawlTonePlayed_ = false;
-    rebuildPlaylist();
-    if (mode_ == BroadcastMode::Running && !snap.activeAlerts.empty()) {
-        if (curSlide_.fn != "bulletin" && curSlide_.fn != "bulletinMap") {
-            enterSlide(0, 0); // immediately show bulletin
+    // Lock-free signal handled cleanly on the main thread inside update()
+    alertsDirty_.store(true, std::memory_order_release);
+}
+
+void SlideEngine::handleAlertsChangedLocked(const WeatherSnapshot& snap) {
+    alertCrawlCacheKey_.clear();
+    rebuildPlaylist(snap, true);
+
+    if (snap.activeAlerts.empty()) {
+        alertCrawlIdx_ = 0;
+        alertCrawlX_ = GLRenderer::LOGICAL_W + 40.0f;
+        alertCrawlTonePlayed_ = false;
+        lastAlertKeys_.clear();
+        if (mode_ == BroadcastMode::Running &&
+            (curSlide_.fn == "bulletin" || curSlide_.fn == "bulletinMap")) {
+            // Exit cleared bulletin immediately so the feed never stalls on an empty bulletin slide
+            audio_.stopVoice();
+            enterSlide(0, 0);
+        }
+        return;
+    }
+
+    bool wasEmpty = lastAlertKeys_.empty();
+    bool hasTestAlert = false;
+    bool hasNewAlert = false;
+    std::unordered_set<std::string> nextKeys;
+    for (const auto& a : snap.activeAlerts) {
+        nextKeys.insert(a.key);
+        if (a.isTest) hasTestAlert = true;
+        if (lastAlertKeys_.find(a.key) == lastAlertKeys_.end()) hasNewAlert = true;
+    }
+    lastAlertKeys_ = std::move(nextKeys);
+
+    if (wasEmpty || hasTestAlert || alertCrawlIdx_ >= snap.activeAlerts.size()) {
+        alertCrawlIdx_ = 0;
+        alertCrawlX_ = GLRenderer::LOGICAL_W + 40.0f;
+        alertCrawlTonePlayed_ = false;
+    } else if (hasNewAlert) {
+        alertCrawlTonePlayed_ = false;
+    }
+
+    if (mode_ == BroadcastMode::Running) {
+        if (curSlide_.fn == "bulletin" || curSlide_.fn == "bulletinMap") {
+            curSlide_.totalPages = std::max(1, static_cast<int>(snap.activeAlerts.size()));
+            if (curSlide_.pageIdx >= curSlide_.totalPages) {
+                enterSlide(playlistIdx_, 0);
+            }
+        } else if (hasTestAlert && cfg_.slides.bulletin) {
+            // Manual alert test trigger jumps directly to bulletin
+            enterSlide(0, 0);
         }
     }
 }
 
 std::string SlideEngine::currentSlideName() const {
+    std::lock_guard<std::mutex> lk(cmdMu_);
     return curSlide_.fn;
+}
+
+BroadcastMode SlideEngine::mode() const {
+    std::lock_guard<std::mutex> lk(cmdMu_);
+    return mode_;
 }
 
 void SlideEngine::enterSlide(size_t idx, int pageIdx) {
     if (playlist_.empty()) return;
     playlistIdx_ = idx % playlist_.size();
     const auto& item = playlist_[playlistIdx_];
-    auto snap = weather_.snapshot();
+    auto snapPtr = weather_.snapshotPtr();
+    const auto& snap = *snapPtr;
 
     curSlide_.fn = item.function;
     curSlide_.pageIdx = pageIdx;
@@ -305,6 +435,32 @@ void SlideEngine::enterSlide(size_t idx, int pageIdx) {
         curSlide_.totalPages = 1;
         weather_.triggerImmediateFetch();
     }
+
+    // Pre-fetch next slide's HD basemap & radar/satellite/snow frames so transitions are instant
+    if (playlist_.size() > 1) {
+        const std::string& nextFn = playlist_[(playlistIdx_ + 1) % playlist_.size()].function;
+        int nextIdx = 0;
+        if (nextFn == "radarDoppler" || nextFn == "dopplerRadar") {
+            radar_.prefetch(radar_.getRegionalRegion(), RadarLayerType::Radar);
+        } else if (nextFn == "canadaDoppler") {
+            radar_.prefetch(radar_.getLocalRegion(9), RadarLayerType::Radar);
+        } else if (parseIndexedSlide(nextFn, "localDoppler", nextIdx)) {
+            radar_.prefetch(radar_.getLocalRegion(nextIdx), RadarLayerType::Radar);
+        } else if (nextFn == "canadaSatellite") {
+            radar_.prefetch(radar_.getLocalRegion(9), RadarLayerType::Satellite);
+        } else if (parseIndexedSlide(nextFn, "couvertureNuageuse", nextIdx) ||
+                   parseIndexedSlide(nextFn, "satellite", nextIdx) || nextFn == "cloudCover") {
+            radar_.prefetch(radar_.getLocalRegion(nextIdx), RadarLayerType::Satellite);
+        } else if (nextFn == "canadaVents" || nextFn == "canadaWindMap") {
+            radar_.prefetch(radar_.getLocalRegion(9), RadarLayerType::Wind);
+        } else if (parseIndexedSlide(nextFn, "carteVents", nextIdx) || parseIndexedSlide(nextFn, "windMap", nextIdx)) {
+            radar_.prefetch(radar_.getLocalRegion(nextIdx), RadarLayerType::Wind);
+        } else if (nextFn == "canadaNeigeAuSol") {
+            radar_.prefetch(radar_.getLocalRegion(9), RadarLayerType::Snow);
+        } else if (parseIndexedSlide(nextFn, "neigeAuSol", nextIdx) || nextFn == "snowCover") {
+            radar_.prefetch(radar_.getLocalRegion(nextIdx), RadarLayerType::Snow);
+        }
+    }
 }
 
 void SlideEngine::advanceSlideOrPage() {
@@ -313,7 +469,8 @@ void SlideEngine::advanceSlideOrPage() {
     } else {
         size_t next = playlistIdx_ + 1;
         if (next >= playlist_.size()) {
-            rebuildPlaylist();
+            auto snap = weather_.snapshotPtr();
+            rebuildPlaylist(*snap, false);
             next = 0;
         }
         enterSlide(next, 0);
@@ -323,18 +480,36 @@ void SlideEngine::advanceSlideOrPage() {
 void SlideEngine::update(float dtSec) {
     std::lock_guard<std::mutex> lk(cmdMu_);
     dtSec = std::clamp(dtSec, 0.0f, 0.1f);
+    lastDtSec_ = dtSec;
     totalTimeSec_ += dtSec;
+
+    // Drift subtle ambient studio motes
+    for (auto& m : studioMotes_) {
+        m.x += m.vx * dtSec;
+        m.y += (m.vy + std::sin(totalTimeSec_ * 0.55f + m.phase) * 3.5f) * dtSec;
+        if (m.x > GLRenderer::LOGICAL_W + 40.0f) m.x = -40.0f;
+        if (m.y < -40.0f) m.y = 950.0f;
+    }
+
+    auto snapPtr = weather_.snapshotPtr();
+    const auto& snap = *snapPtr;
+
+    if (alertsDirty_.exchange(false, std::memory_order_acq_rel)) {
+        handleAlertsChangedLocked(snap);
+    } else if (mode_ == BroadcastMode::Running && snap.activeAlerts.empty() &&
+               (curSlide_.fn == "bulletin" || curSlide_.fn == "bulletinMap")) {
+        handleAlertsChangedLocked(snap);
+    }
 
     if (mode_ == BroadcastMode::BootColorBars) {
         bootElapsedSec_ += dtSec;
         if (autoStartAfterBoot_) {
-            auto snap = weather_.snapshot();
             float minWait = std::min(3.5f, cfg_.appearance.startupTimeMs / 1000.0f);
             if ((snap.ready && bootElapsedSec_ >= 1.2f) || bootElapsedSec_ >= std::max(minWait, 4.0f)) {
                 autoStartAfterBoot_ = false;
                 mode_ = BroadcastMode::Running;
                 audio_.stopTestTone();
-                rebuildPlaylist();
+                rebuildPlaylist(snap, false);
                 audio_.startMusic();
                 enterSlide(0, 0);
             }
@@ -368,21 +543,55 @@ void SlideEngine::update(float dtSec) {
         customMsgX_ -= 185.0f * dtSec;
     }
 
+    // Circulation scrolling ticker above LDL (smooth 90 px/s continuous loop)
+    if (cfg_.appearance.circulationVisible && snap.activeAlerts.empty() && circLoopWidth_ > 0.0f) {
+        circScrollX_ -= 90.0f * dtSec;
+        if (circScrollX_ <= -circLoopWidth_) {
+            circScrollX_ += circLoopWidth_;
+        }
+    }
+
     // Alert crawl scroll speed (185 px/s matching jquery.marquee)
-    auto snap = weather_.snapshot();
     if (!snap.activeAlerts.empty()) {
         if (!alertCrawlTonePlayed_) {
             alertCrawlTonePlayed_ = true;
-            const auto& al = snap.activeAlerts[alertCrawlIdx_ % snap.activeAlerts.size()];
-            if (weather_.isAlertSevere(al.name, al.color)) {
-                audio_.playSevere(al.name);
+            if (curSlide_.fn != "bulletin") {
+                const auto& al = snap.activeAlerts[alertCrawlIdx_ % snap.activeAlerts.size()];
+                if (weather_.isAlertSevere(al.name, al.color)) {
+                    audio_.playSevere(al.name);
+                }
             }
         }
         alertCrawlX_ -= 185.0f * dtSec;
     }
 }
 
-void SlideEngine::renderBackground(GLRenderer& r, AssetManager& assets, bool bulletinBg) {
+void SlideEngine::renderAmbientParticles(GLRenderer& r, int weatherMood, float alpha) {
+    if (alpha <= 0.01f) return;
+    Color tint = (weatherMood == 4) ? Color::hex(0xff5a5f)
+               : (weatherMood == 0) ? Color::hex(0xfde68a)
+               : (weatherMood == 3) ? Color::hex(0xe0f2fe)
+               : Color::hex(0x38bdf8);
+
+    for (const auto& m : studioMotes_) {
+        float twinkle = 0.55f + 0.45f * std::sin(totalTimeSec_ * 1.1f + m.phase);
+        float a = m.alpha * twinkle * alpha;
+        if (m.radius > 8.0f) {
+            r.drawRadialGlow(m.x, m.y, m.radius, m.radius, tint.withAlpha(a), tint.withAlpha(0.0f));
+        } else {
+            r.drawCircle(m.x, m.y, m.radius, tint.withAlpha(a));
+        }
+    }
+}
+
+void SlideEngine::renderBackground(GLRenderer& r, AssetManager& assets, bool bulletinBg, int weatherMood) {
+    if (cfg_.appearance.is2027()) {
+        const auto tint = Color::hex(bulletinBg ? 0xe11d48 : 0x38bdf8);
+        r.drawRect(0, 0, 1620, 1080, Color::hex(0x0b253a));
+        r.drawRadialGlow(1310, 180, 1200, 840, tint.withAlpha(0.30f), tint.withAlpha(0));
+        r.drawRadialGlow(120, 905, 840, 630, tint.withAlpha(0.13f), tint.withAlpha(0));
+        return;
+    }
     bool is2026 = (cfg_.appearance.graphicsPackage >= 2026);
     std::string bgPath = is2026
         ? (bulletinBg ? "images/2026/domesticBulletin.png" : "images/2026/domestic.png")
@@ -397,19 +606,55 @@ void SlideEngine::renderBackground(GLRenderer& r, AssetManager& assets, bool bul
                            Color::hex(0x020914), Color::hex(0x041226));
     }
 
-    // 2026 ambient pulse radial overlay (bgAmbientPulse 9s)
-    if (is2026 && !bulletinBg) {
-        float pulse = 0.45f + 0.50f * (0.5f + 0.5f * std::sin(totalTimeSec_ * 0.7f));
-        float scale = 1.0f + 0.06f * pulse;
-        r.drawRadialGlow(GLRenderer::LOGICAL_W * 0.5f, GLRenderer::LOGICAL_H * 0.35f,
-                         560.0f * scale, 420.0f * scale,
-                         Color::rgba(0.0f, 0.70f, 1.0f, 0.09f * pulse),
-                         Color::rgba(0.01f, 0.04f, 0.09f, 0.0f));
+    // 2026 Live OpenGL Volumetric Studio Atmosphere + Drifting Bokeh Motes
+    if (is2026) {
+        int mood = bulletinBg ? 4 : weatherMood;
+        r.drawBroadcastBackdrop(totalTimeSec_, mood, 1.0f);
+        renderAmbientParticles(r, mood, bulletinBg ? 0.65f : 0.90f);
+
+        if (!bulletinBg) {
+            float pulse = 0.45f + 0.50f * (0.5f + 0.5f * std::sin(totalTimeSec_ * 0.7f));
+            float scale = 1.0f + 0.06f * pulse;
+            r.drawRadialGlow(GLRenderer::LOGICAL_W * 0.5f, GLRenderer::LOGICAL_H * 0.35f,
+                             560.0f * scale, 420.0f * scale,
+                             Color::rgba(0.0f, 0.72f, 1.0f, 0.08f * pulse),
+                             Color::rgba(0.01f, 0.04f, 0.09f, 0.0f));
+        }
     }
 }
 
 void SlideEngine::renderHeader(GLRenderer& r, TextRenderer& tr, const std::string& title, float alpha) {
     bool is2026 = (cfg_.appearance.graphicsPackage >= 2026);
+    float glideY = entranceOffsetY(curSlide_.elapsedSec, 0.0f, 8.0f, 0.34f);
+
+    if (cfg_.appearance.is2027()) {
+        const bool bulletin = curSlide_.fn == "bulletin";
+        TextStyle heading;
+        heading.shadow = false;
+        heading.size = 23;
+        heading.letterSpacing = 2.0f;
+        heading.color = Color::hex(0x38bdf8, alpha);
+        r.drawCircle(126, 56 + glideY, 6, Color::hex(bulletin ? 0xe11d48 : 0x38bdf8, alpha));
+        tr.drawText(r, "MÉTÉO · EN DIRECT", 146, 42 + glideY, heading);
+        heading.font = FontId::InterstateBlack;
+        heading.color = Color::hex(0xf8fafc, alpha);
+        heading.letterSpacing = 0;
+        std::string upper = TextRenderer::toUpperFr(title);
+        heading.size = tr.fitFontSize(upper, heading.font, 60, 34, bulletin ? 700 : 1390);
+        tr.drawText(r, upper, 115, 78 + glideY, heading);
+        return;
+    }
+    if (is2026) {
+        // Subtle glowing accent bar to the left of the broadcast header
+        float pulse = 0.70f + 0.30f * std::sin(totalTimeSec_ * 2.0f);
+        r.drawRoundedRect(122.0f, 86.0f + glideY, 6.0f, 54.0f, 3.0f,
+                          Color::hex(0x38bdf8, 0.95f * alpha * pulse),
+                          Color::hex(0x0284c7, 0.75f * alpha));
+        r.drawRadialGlow(125.0f, 113.0f + glideY, 22.0f, 34.0f,
+                         Color::rgba(0.0f, 0.85f, 1.0f, 0.22f * alpha * pulse),
+                         Color::rgba(0.0f, 0.85f, 1.0f, 0.0f));
+    }
+
     TextStyle st;
     st.font = FontId::InterstateBold;
     st.size = is2026 ? 68 : 72;
@@ -417,13 +662,25 @@ void SlideEngine::renderHeader(GLRenderer& r, TextRenderer& tr, const std::strin
     st.scaleX = is2026 ? 1.05f : 1.10f;
     st.letterSpacing = 1.5f;
     st.glow = is2026;
-    st.glowColor = Color::rgba(0.0f, 0.72f, 1.0f, 0.40f);
-    tr.drawText(r, title, 144.0f, 78.0f, st);
+    st.glowColor = Color::rgba(0.0f, 0.76f, 1.0f, 0.44f);
+    tr.drawText(r, title, 144.0f, 78.0f + glideY, st);
 }
 
 void SlideEngine::renderBox(GLRenderer& r, AssetManager& assets, const std::string& boxPng,
                             float x, float y, float w, float h, float alpha, bool severe) {
+    if (cfg_.appearance.is2027()) {
+        auto accent = Color::hex(severe ? 0xe11d48 : 0x38bdf8, alpha);
+        r.drawDropShadow(x, y, w, h, 20, 26, 10, 0.28f * alpha);
+        r.drawRoundedRect(x, y, w, h, 20, Color::hex(0x0b253a, 0.86f * alpha),
+                          Color::hex(0x0b253a, 0.96f * alpha), 2, accent.mulAlpha(0.48f));
+        r.drawRect(x + 27, y, 106, 4, accent);
+        return;
+    }
     bool is2026 = (cfg_.appearance.graphicsPackage >= 2026);
+    if (is2026) {
+        // Soft multi-pixel broadcast drop shadow lifting the glass panel off the backdrop
+        r.drawDropShadow(x, y, w, h, 18.0f, 26.0f, 12.0f, 0.46f * alpha);
+    }
     std::string rel = is2026 ? ("images/boxes/2026/" + boxPng) : ("images/boxes/" + boxPng);
     TextureHandle th = assets.getTexture(rel);
     if (th.valid()) {
@@ -441,7 +698,8 @@ void SlideEngine::renderBox(GLRenderer& r, AssetManager& assets, const std::stri
 
 void SlideEngine::renderCurrentConditions(GLRenderer& r, TextRenderer& tr, AssetManager& assets,
                                           const WeatherSnapshot& snap, float alpha) {
-    renderBackground(r, assets, false);
+    int mood = resolveWeatherMood(snap, false);
+    renderBackground(r, assets, false, mood);
     renderHeader(r, tr, "Actuellement", alpha);
     renderBox(r, assets, "current_box.png", 113.4f, 172.8f, 1397.25f, 681.75f, alpha);
 
@@ -458,12 +716,17 @@ void SlideEngine::renderCurrentConditions(GLRenderer& r, TextRenderer& tr, Asset
     tr.drawText(r, TextRenderer::toUpperFr(snap.current.cityName.empty() ? cfg_.mainCity.displayName : snap.current.cityName),
                 142.0f, 184.0f, citySt);
 
-    // Left pane: aura + animated WebP icon + hero temp + condition
+    // Left pane: dual-ring breathing atmospheric aura + animated WebP icon + hero temp + condition
     float floatY = std::sin(totalTimeSec_ * 1.4f) * 6.0f;
+    float auraPulse = 0.85f + 0.15f * std::sin(totalTimeSec_ * 1.8f);
     if (is2026) {
-        r.drawRadialGlow(142.0f + 145.0f, 275.0f + 125.0f, 145.0f, 145.0f,
-                         Color::rgba(0.0f, 0.82f, 1.0f, 0.22f * alpha),
-                         Color::rgba(0.0f, 0.82f, 1.0f, 0.0f));
+        Color auraCol = (mood == 0) ? Color::hex(0xfbbf24)
+                      : (mood == 3) ? Color::hex(0x7dd3fc)
+                      : Color::hex(0x00d2ff);
+        r.drawRadialGlow(142.0f + 145.0f, 275.0f + 125.0f, 175.0f * auraPulse, 175.0f * auraPulse,
+                         auraCol.withAlpha(0.14f * alpha), auraCol.withAlpha(0.0f));
+        r.drawRadialGlow(142.0f + 145.0f, 275.0f + 125.0f, 115.0f, 115.0f,
+                         Color::rgba(0.75f, 0.94f, 1.0f, 0.16f * alpha), Color::rgba(0.0f, 0.82f, 1.0f, 0.0f));
     }
     std::string iconPath = weather_.resolveIconPath(snap.current.iconCode, "current", "large");
     TextureHandle ic = assets.getAnimatedTexture(iconPath, static_cast<uint64_t>(totalTimeSec_ * 1000.0f));
@@ -471,21 +734,37 @@ void SlideEngine::renderCurrentConditions(GLRenderer& r, TextRenderer& tr, Asset
         r.drawTexture(ic.tex, 162.0f, 275.0f + floatY, 250.0f, 250.0f, Color::rgba(1, 1, 1, alpha));
     }
 
+    float heroGlide = entranceOffsetY(curSlide_.elapsedSec, 0.04f, 10.0f, 0.38f);
     TextStyle tempSt;
     tempSt.font = FontId::InterstateBlack;
-    tempSt.size = 135;
+    std::string temperature = (snap.current.hasTemp ? std::to_string(snap.current.temp) : "--") + "°";
+    tempSt.size = cfg_.appearance.is2027() ? tr.fitFontSize(temperature, tempSt.font, 135, 75, 218) : 135;
     tempSt.color = mainTxt;
-    tempSt.glow = is2026;
-    tr.drawText(r, (snap.current.hasTemp ? std::to_string(snap.current.temp) : "--") + "°", 427.0f, 320.0f, tempSt);
+    tempSt.glow = is2026 && !cfg_.appearance.is2027();
+    tempSt.glowColor = Color::rgba(0.15f, 0.84f, 1.0f, 0.42f * alpha);
+    tr.drawText(r, temperature, 427.0f, 320.0f + heroGlide + (135 - tempSt.size) * 0.5f, tempSt);
 
     TextStyle condSt;
     condSt.font = FontId::InterstateBold;
     condSt.size = 46;
     condSt.color = is2026 ? Color::hex(0x7dd3fc, alpha) : mainTxt;
     tr.drawTextWrapped(r, snap.current.condition.empty() ? "Chargement..." : snap.current.condition,
-                       152.0f, 545.0f, 480.0f, 52.0f, 3, condSt);
+                       152.0f, 545.0f + heroGlide, 480.0f, 52.0f, 3, condSt);
 
-    // Right pane: 7 stacked labels & values
+    // Subtle vertical glass divider between left hero pane and right telemetry rows
+    if (is2026) {
+        r.drawGradientRect(652.0f, 268.0f, 2.0f, 430.0f,
+                           Color::rgba(0, 0.85f, 1, 0.0f), Color::rgba(0, 0.85f, 1, 0.0f),
+                           Color::rgba(0, 0.85f, 1, 0.0f), Color::rgba(0, 0.85f, 1, 0.0f));
+        r.drawGradientRect(652.0f, 268.0f, 2.0f, 215.0f,
+                           Color::rgba(0, 0.85f, 1, 0.0f), Color::rgba(0, 0.85f, 1, 0.0f),
+                           Color::rgba(0, 0.85f, 1, 0.30f * alpha), Color::rgba(0, 0.85f, 1, 0.30f * alpha));
+        r.drawGradientRect(652.0f, 483.0f, 2.0f, 215.0f,
+                           Color::rgba(0, 0.85f, 1, 0.30f * alpha), Color::rgba(0, 0.85f, 1, 0.30f * alpha),
+                           Color::rgba(0, 0.85f, 1, 0.0f), Color::rgba(0, 0.85f, 1, 0.0f));
+    }
+
+    // Right pane: 7 stacked labels & values with subtle staggered broadcast reveal
     const char* labels[7] = {
         "HUMIDITÉ", "PND. ROSÉE", "PRESSION", "VISIBILITÉ", "VENT", "RAFALES", nullptr
     };
@@ -504,24 +783,40 @@ void SlideEngine::renderCurrentConditions(GLRenderer& r, TextRenderer& tr, Asset
     TextStyle lSt;
     lSt.font = FontId::InterstateBold;
     lSt.size = 38;
-    lSt.color = labelCol;
 
     TextStyle vSt;
     vSt.font = FontId::InterstateBlackCn;
     vSt.size = 46;
-    vSt.color = mainTxt;
 
     for (int i = 0; i < 7; ++i) {
-        float ry = 274.0f + i * 60.0f;
+        float rowA = alpha * entranceAlpha(curSlide_.elapsedSec, 0.03f * i, 0.28f);
+        float rowGlide = entranceOffsetY(curSlide_.elapsedSec, 0.03f * i, 8.0f, 0.32f);
+        float ry = 274.0f + i * 60.0f + rowGlide;
+        if (cfg_.appearance.is2027()) {
+            r.drawRoundedRect(674, ry - 4, 796, 56, 8, Color::hex(0xf8fafc, 0.065f * rowA),
+                              Color::hex(0xf8fafc, 0.045f * rowA));
+            lSt.size = tr.fitFontSize(labels[i] ? labels[i] : feelsLbl, lSt.font, 32, 20, 365);
+            vSt.align = TextAlign::Right;
+        } else if (is2026) {
+            if (i == 6) {
+                r.drawRoundedRect(674.0f, ry - 9.0f, 796.0f, 54.0f, 8.0f,
+                                  Color::rgba8(255, 209, 92, static_cast<int>(24 * rowA)),
+                                  Color::rgba8(255, 209, 92, static_cast<int>(10 * rowA)),
+                                  1.0f, Color::hex(0xffd15c, 0.28f * rowA));
+            } else {
+                r.drawRect(678.0f, ry + 48.0f, 788.0f, 1.0f, Color::rgba(0.22f, 0.74f, 0.97f, 0.12f * rowA));
+            }
+        }
+        lSt.color = labelCol.withAlpha(rowA);
         tr.drawText(r, labels[i] ? labels[i] : feelsLbl, 685.0f, ry, lSt);
-        vSt.color = (i == 6 && is2026) ? Color::hex(0xffd15c, alpha) : mainTxt;
-        tr.drawText(r, vals[i], 1065.0f, ry - 4.0f, vSt);
+        vSt.color = (i == 6 && is2026 && !cfg_.appearance.is2027()) ? Color::hex(0xffd15c, rowA) : mainTxt.withAlpha(rowA);
+        tr.drawText(r, vals[i], cfg_.appearance.is2027() ? 1448 : 1065, ry - 4.0f, vSt);
     }
 }
 
 void SlideEngine::renderNearbyCities(GLRenderer& r, TextRenderer& tr, AssetManager& assets,
                                      const WeatherSnapshot& snap, float alpha) {
-    renderBackground(r, assets, false);
+    renderBackground(r, assets, false, resolveWeatherMood(snap, false));
     renderHeader(r, tr, "Actuellement", alpha);
     renderBox(r, assets, "local_obs_box.png", 113.4f, 172.8f, 1397.25f, 726.75f, alpha);
 
@@ -586,14 +881,23 @@ void SlideEngine::renderCityGrid6(GLRenderer& r, TextRenderer& tr, AssetManager&
 
         int col = static_cast<int>(slot % 2);
         int row = static_cast<int>(slot / 2);
+        float cardA = alpha * entranceAlpha(curSlide_.elapsedSec, 0.04f * slot, 0.30f);
+        float glideY = entranceOffsetY(curSlide_.elapsedSec, 0.04f * slot, 10.0f, 0.34f);
         float cx = (col == 0) ? 138.0f : 832.0f;
-        float cy = 252.0f + row * 200.0f;
+        float cy = 252.0f + row * 200.0f + glideY;
         float cw = 660.0f, ch = 185.0f;
 
-        r.drawRoundedRect(cx, cy, cw, ch, 14.0f,
-                          Color::rgba8(12, 30, 64, static_cast<int>(190 * alpha)),
-                          Color::rgba8(8, 20, 46, static_cast<int>(210 * alpha)),
-                          1.2f, Color::rgba(0.0f, 0.82f, 1.0f, 0.25f * alpha));
+        r.drawDropShadow(cx, cy, cw, ch, 14.0f, 14.0f, 6.0f, 0.30f * cardA);
+        if (cfg_.appearance.is2027()) {
+            r.drawRoundedRect(cx, cy, cw, ch, 14, Color::hex(0xf8fafc, 0.10f * cardA),
+                              Color::hex(0xf8fafc, 0.05f * cardA), 1.5f, Color::hex(0xf8fafc, 0.2f * cardA));
+        } else {
+            r.drawRoundedRect(cx, cy, cw, ch, 14.0f,
+                              Color::rgba8(12, 32, 68, static_cast<int>(200 * cardA)),
+                              Color::rgba8(7, 19, 44, static_cast<int>(220 * cardA)),
+                              1.2f, Color::rgba(0.0f, 0.82f, 1.0f, 0.28f * cardA));
+            r.drawGlassOverlay(cx, cy, cw, ch, 14.0f, totalTimeSec_ + slot * 0.7f, 0.55f * cardA, false);
+        }
 
         // Sub-heading (region / province)
         if (!c.extraName.empty()) {
@@ -642,7 +946,7 @@ void SlideEngine::renderCityGrid6(GLRenderer& r, TextRenderer& tr, AssetManager&
 
 void SlideEngine::renderLocalForecast(GLRenderer& r, TextRenderer& tr, AssetManager& assets,
                                       const WeatherSnapshot& snap, float alpha) {
-    renderBackground(r, assets, false);
+    renderBackground(r, assets, false, resolveWeatherMood(snap, false));
     renderHeader(r, tr, "Prévisions locales", alpha);
     renderBox(r, assets, "text_forecast_box.png", 113.4f, 172.8f, 1397.25f, 681.75f, alpha);
 
@@ -670,6 +974,7 @@ void SlideEngine::renderLocalForecast(GLRenderer& r, TextRenderer& tr, AssetMana
 
     // Right visual box (.desc-mov 480x480 at right: 120px, top: 260px -> x = 1020)
     float mx = 1015.0f, my = 260.0f, ms = 470.0f;
+    r.drawDropShadow(mx, my, ms, ms, 16.0f, 18.0f, 8.0f, 0.34f * alpha);
     TextureHandle mov = assets.getTexture(p.movFile);
     if (mov.valid()) {
         r.drawTexture(mov.tex, mx, my, ms, ms, Color::rgba(1, 1, 1, alpha), 0, 0, 1, 1, 16.0f);
@@ -679,8 +984,9 @@ void SlideEngine::renderLocalForecast(GLRenderer& r, TextRenderer& tr, AssetMana
         if (ic.valid()) r.drawTexture(ic.tex, mx + 85, my + 85, 300, 300, Color::rgba(1, 1, 1, alpha));
     }
     float bp = 0.5f + 0.5f * std::sin(totalTimeSec_ * 1.6f);
+    r.drawGlassOverlay(mx, my, ms, ms, 16.0f, totalTimeSec_ + 1.5f, 0.85f * alpha, false);
     r.drawRoundedRect(mx, my, ms, ms, 16.0f, Color::rgba(0,0,0,0), Color::rgba(0,0,0,0),
-                      2.5f, Color::rgba(0.0f, 0.80f, 1.0f, (0.35f + 0.40f * bp) * alpha));
+                      2.0f, Color::rgba(0.0f, 0.80f, 1.0f, (0.25f + 0.35f * bp) * alpha));
 }
 
 void SlideEngine::renderWeekAhead(GLRenderer& r, TextRenderer& tr, AssetManager& assets,
@@ -705,7 +1011,11 @@ void SlideEngine::renderWeekAhead(GLRenderer& r, TextRenderer& tr, AssetManager&
         float centerX = cx + 95.0f;
 
         bool showWeekend = d.isWeekend && !(i == 0 && d.dayName == "DIM");
-        if (showWeekend && wkTex.valid()) {
+        if (cfg_.appearance.is2027()) {
+            r.drawRoundedRect(cx + 2, 267, 186, 549, 14, Color::hex(0xf8fafc, 0.08f * alpha),
+                              Color::hex(0xf8fafc, 0.03f * alpha), 1, Color::hex(0xf8fafc, 0.2f * alpha));
+            if (showWeekend) r.drawRect(cx + 24, 267, 142, 5, Color::hex(0x38bdf8, alpha));
+        } else if (showWeekend && wkTex.valid()) {
             r.drawTexture(wkTex.tex, cx + 8.0f, 255.0f, 175.0f, 46.0f, Color::rgba(1, 1, 1, alpha));
         }
 
@@ -713,10 +1023,13 @@ void SlideEngine::renderWeekAhead(GLRenderer& r, TextRenderer& tr, AssetManager&
         daySt.font = FontId::InterstateBlack;
         daySt.size = 46;
         daySt.align = TextAlign::Center;
-        daySt.color = showWeekend ? Color::hex(0xffd15c, alpha) : Color::hex(0x38bdf8, alpha);
+        daySt.color = showWeekend ? Color::hex(cfg_.appearance.is2027() ? 0xf8fafc : 0xffd15c, alpha) : Color::hex(0x38bdf8, alpha);
         tr.drawText(r, d.dayName, centerX, 305.0f, daySt);
 
         float fy = std::sin(totalTimeSec_ * 1.6f + i * 0.45f) * 5.0f;
+        r.drawRadialGlow(centerX, 445.0f + fy, 74.0f, 74.0f,
+                         (showWeekend ? Color::hex(0xffd15c, 0.14f * alpha) : Color::hex(0x38bdf8, 0.14f * alpha)),
+                         Color::rgba(0, 0, 0, 0));
         TextureHandle ic = assets.getAnimatedTexture(weather_.resolveIconPath(d.iconCode, "forecast", "large"),
                                                      static_cast<uint64_t>(totalTimeSec_ * 1000.0f));
         if (ic.valid()) {
@@ -749,7 +1062,7 @@ void SlideEngine::renderWeekAhead(GLRenderer& r, TextRenderer& tr, AssetManager&
 
 void SlideEngine::renderDaypartForecast(GLRenderer& r, TextRenderer& tr, AssetManager& assets,
                                         const WeatherSnapshot& snap, float alpha) {
-    renderBackground(r, assets, false);
+    renderBackground(r, assets, false, resolveWeatherMood(snap, false));
     renderHeader(r, tr, "Prévisions par période", alpha);
     renderBox(r, assets, "daypart_box.png", 113.4f, 172.8f, 1393.25f, 688.5f, alpha);
 
@@ -798,23 +1111,33 @@ void SlideEngine::renderDaypartForecast(GLRenderer& r, TextRenderer& tr, AssetMa
         cSt.color = Color::hex(0xe2e8f0, alpha);
         tr.drawTextWrapped(r, d.cond, centerX, 452.0f, 310.0f, 34.0f, 2, cSt);
 
-        // Staggered growing bar (267ms * (i+1), 167ms linear grow)
+        // Staggered growing bar with broadcast glass gloss & top highlight cap
         float targetH = (range == 0) ? 150.0f : (70.0f + (static_cast<float>(d.temp - minT) / range) * 110.0f);
-        float startT = 0.267f * (i + 1);
-        float grow = std::clamp((curSlide_.elapsedSec - startT) / 0.22f, 0.0f, 1.0f);
+        float startT = 0.20f * (i + 1);
+        float grow = easeOutCubic((curSlide_.elapsedSec - startT) / 0.42f);
         float barH = targetH * grow;
         float barBaseY = 772.0f;
         if (barH > 2.0f) {
-            r.drawRoundedRect(centerX - 87.5f, barBaseY - barH, 175.0f, barH, 10.0f,
-                              Color::hex(0x00e5ff, alpha), Color::hex(0x0066cc, alpha),
-                              1.5f, Color::rgba(1, 1, 1, 0.9f * alpha));
-            if (grow > 0.6f) {
+            float barX = centerX - 87.5f;
+            float barY = barBaseY - barH;
+            r.drawRadialGlow(centerX, barY + barH * 0.45f, 118.0f, barH * 0.65f,
+                             Color::rgba(0.0f, 0.82f, 1.0f, 0.18f * alpha * grow),
+                             Color::rgba(0.0f, 0.82f, 1.0f, 0.0f));
+            r.drawRoundedRect(barX, barY, 175.0f, barH, 10.0f,
+                              Color::hex(0x00e5ff, alpha), Color::hex(0x0052b4, alpha),
+                              1.5f, Color::rgba(0.85f, 0.97f, 1.0f, 0.90f * alpha));
+            // Glossy top rim highlight inside the bar
+            r.drawRoundedRect(barX + 4.0f, barY + 3.0f, 167.0f, std::min(16.0f, barH * 0.35f), 6.0f,
+                              Color::rgba(1.0f, 1.0f, 1.0f, 0.32f * alpha),
+                              Color::rgba(1.0f, 1.0f, 1.0f, 0.0f));
+            if (grow > 0.55f) {
                 TextStyle tmpSt;
                 tmpSt.font = FontId::InterstateBlackCn;
                 tmpSt.size = 66;
                 tmpSt.align = TextAlign::Center;
-                tmpSt.color = Color::rgba(1, 1, 1, alpha * ((grow - 0.6f) / 0.4f));
-                tr.drawText(r, std::to_string(d.temp) + "°", centerX, barBaseY - barH + 8.0f, tmpSt);
+                tmpSt.glow = true;
+                tmpSt.color = Color::rgba(1, 1, 1, alpha * ((grow - 0.55f) / 0.45f));
+                tr.drawText(r, std::to_string(d.temp) + "°", centerX, barY + 8.0f, tmpSt);
             }
         }
 
@@ -829,7 +1152,7 @@ void SlideEngine::renderDaypartForecast(GLRenderer& r, TextRenderer& tr, AssetMa
 
 void SlideEngine::renderAirQuality(GLRenderer& r, TextRenderer& tr, AssetManager& assets,
                                    const WeatherSnapshot& snap, float alpha) {
-    renderBackground(r, assets, false);
+    renderBackground(r, assets, false, resolveWeatherMood(snap, false));
     renderHeader(r, tr, "Qualité de l'air", alpha);
     renderBox(r, assets, "aq_1_box.png", 113.4f, 172.8f, 1397.25f, 681.75f, alpha);
 
@@ -873,19 +1196,27 @@ void SlideEngine::renderAirQuality(GLRenderer& r, TextRenderer& tr, AssetManager
     float bx = 960.0f, by = 285.0f, bw = 510.0f, segH = 95.0f;
     int activeIdx = std::clamp(snap.airQuality.categoryIndex, 1, 5); // 1=BON (bottom), 5=EXTRÊME (top)
     int activeBand = 5 - activeIdx; // 0..4 top-down
-    float animT = std::clamp((curSlide_.elapsedSec - 0.167f) / 0.5f, 0.0f, 1.0f);
+    float animT = easeOutCubic((curSlide_.elapsedSec - 0.167f) / 0.58f);
 
     for (int i = 0; i < 5; ++i) {
         float sy = by + i * segH;
+        bool isAct = (i == activeBand);
+        float dim = isAct ? 1.0f : 0.78f;
         r.drawRoundedRect(bx, sy, bw, segH - 2.0f, 4.0f,
-                          Color::hex(kBands[i].c0, alpha), Color::hex(kBands[i].c1, alpha),
+                          Color::hex(kBands[i].c0, alpha * dim), Color::hex(kBands[i].c1, alpha * dim),
                           0.0f, Color::rgba(0,0,0,0), true);
-        if (i == activeBand && animT >= 0.85f) {
-            float txtA = std::clamp((curSlide_.elapsedSec - 0.65f) / 0.4f, 0.0f, 1.0f) * alpha;
+        if (isAct && animT >= 0.75f) {
+            float txtA = easeOutCubic((curSlide_.elapsedSec - 0.55f) / 0.35f) * alpha;
+            float glowP = 0.65f + 0.35f * std::sin(totalTimeSec_ * 2.6f);
+            r.drawRoundedRect(bx, sy, bw, segH - 2.0f, 4.0f,
+                              Color::rgba(1, 1, 1, 0.10f * glowP * txtA),
+                              Color::rgba(1, 1, 1, 0.0f),
+                              2.2f, Color::rgba(1, 1, 1, 0.85f * glowP * txtA));
             TextStyle bSt;
             bSt.font = FontId::InterstateBlack;
             bSt.size = kBands[i].size;
             bSt.color = Color::rgba(1, 1, 1, txtA);
+            bSt.glow = true;
             tr.drawText(r, kBands[i].label, bx + 36.0f, sy + (segH - kBands[i].size) * 0.45f, bSt);
         }
     }
@@ -911,7 +1242,7 @@ void SlideEngine::renderAirQuality(GLRenderer& r, TextRenderer& tr, AssetManager
 
 void SlideEngine::renderAlmanac(GLRenderer& r, TextRenderer& tr, AssetManager& assets,
                                 const WeatherSnapshot& snap, float alpha) {
-    renderBackground(r, assets, false);
+    renderBackground(r, assets, false, resolveWeatherMood(snap, false));
     renderHeader(r, tr, "Almanach", alpha);
     renderBox(r, assets, "alm_climo_box.png", 113.4f, 172.8f, 1397.25f, 688.5f, alpha);
 
@@ -919,8 +1250,11 @@ void SlideEngine::renderAlmanac(GLRenderer& r, TextRenderer& tr, AssetManager& a
     stName.font = FontId::InterstateBlack;
     stName.size = 54;
     stName.color = Color::rgba(1, 1, 1, alpha);
-    tr.drawText(r, TextRenderer::toUpperFr(snap.almanac.stationName.empty() ? cfg_.mainCity.displayName : snap.almanac.stationName),
-                140.0f, 184.0f, stName);
+    const auto station = TextRenderer::toUpperFr(snap.almanac.stationName.empty() ? cfg_.mainCity.displayName : snap.almanac.stationName);
+    if (cfg_.appearance.is2027()) {
+        stName.size = tr.fitFontSize(station, stName.font, 44, 22, 520);
+        tr.drawTextEllipsis(r, station, 140, 184 + (54 - stName.size) * 0.5f, 520, stName);
+    } else tr.drawText(r, station, 140, 184, stName);
 
     // Sunrise / Sunset icons & labels
     TextureHandle sunIc = assets.getAnimatedTexture(weather_.resolveIconPath(3200, "current", "large"),
@@ -992,7 +1326,7 @@ void SlideEngine::renderAlmanac(GLRenderer& r, TextRenderer& tr, AssetManager& a
 
 void SlideEngine::renderOutdoorActivity(GLRenderer& r, TextRenderer& tr, AssetManager& assets,
                                         const WeatherSnapshot& snap, float alpha) {
-    renderBackground(r, assets, false);
+    renderBackground(r, assets, false, resolveWeatherMood(snap, false));
     renderHeader(r, tr, "Activités de plein air", alpha);
     renderBox(r, assets, "outdoor_activity_box.png", 108.54f, 183.6f, 1028.25f, 677.25f, alpha);
 
@@ -1147,10 +1481,14 @@ void SlideEngine::renderStaticMap(GLRenderer& r, TextRenderer& tr, AssetManager&
 
 void SlideEngine::renderRadarHudSlide(GLRenderer& r, TextRenderer& tr, AssetManager& assets,
                                       RadarLayerType layer, float alpha) {
-    // 1. Full 1620x1080 GPU Radar / Satellite / Wind / Snow map
-    radar_.render(r, tr, assets, 1.0f / 60.0f, totalTimeSec_);
+    // 1. Full 1620x1080 GPU Radar / Satellite / Wind / Snow map (real dtSec -> identical speed at 30/60/120fps)
+    radar_.render(r, tr, assets, lastDtSec_, totalTimeSec_);
+    if (cfg_.appearance.is2027() && layer == RadarLayerType::Wind) {
+        radar_.drawWindPanel(r, tr, alpha);
+        return;
+    }
 
-    // 2. Top banner (1512x160 at x=108, y=68)
+    // 2. Top banner (1512x160 at x=108, y=68 — exact preserved layout)
     std::string bannerPng = (layer == RadarLayerType::Radar) ? "radar_banner.png" : "radar_satellite_banner.png";
     renderBox(r, assets, bannerPng, 108.0f, 68.0f, 1512.0f, 160.0f, alpha);
 
@@ -1168,8 +1506,8 @@ void SlideEngine::renderRadarHudSlide(GLRenderer& r, TextRenderer& tr, AssetMana
 
     if (layer == RadarLayerType::Radar) {
         title = (curSlide_.fn == "radarDoppler") ? "Radar Doppler Régional" : "Radar Doppler Local";
-        leftLbl = "faible"; rightLbl = "forte"; legendImg = "images/radarLegend.png";
-        loopLbl = regName.empty() ? "RADAR RÉGIONAL • EN DIRECT" : (TextRenderer::toUpperFr(regName) + " • RADAR EN DIRECT");
+        leftLbl = ""; rightLbl = ""; legendImg = "";
+        loopLbl = regName.empty() ? "RADAR RÉGIONAL • EN DIRECT" : (TextRenderer::toUpperFr(regName) + " • EN DIRECT");
     } else if (layer == RadarLayerType::Satellite) {
         title = "Couverture Nuageuse";
         leftLbl = "dégagé"; rightLbl = "couvert"; legendImg = "images/cloudLegend.png";
@@ -1185,32 +1523,114 @@ void SlideEngine::renderRadarHudSlide(GLRenderer& r, TextRenderer& tr, AssetMana
     }
 
     TextStyle hSt;
-    hSt.font = FontId::InterstateBold;
-    hSt.size = 56;
+    hSt.font = cfg_.appearance.is2027() ? FontId::InterstateBlack : FontId::InterstateBold;
+    hSt.size = cfg_.appearance.is2027() ? 48 : 56;
     hSt.color = Color::rgba(1, 1, 1, alpha);
-    hSt.glow = true;
+    hSt.glow = !cfg_.appearance.is2027();
+    if (cfg_.appearance.is2027()) title = TextRenderer::toUpperFr(title);
     tr.drawText(r, title, 180.0f, 86.0f, hSt);
 
-    // Legend bar
-    TextStyle kSt;
-    kSt.font = FontId::InterstateBold;
-    kSt.size = 24;
-    kSt.color = Color::hex(0x94a3b8, alpha);
-    tr.drawText(r, leftLbl, 180.0f, 172.0f, kSt);
-    float lw = tr.measureWidth(leftLbl, FontId::InterstateBold, 24);
-    TextureHandle leg = assets.getTexture(legendImg);
-    if (leg.valid()) {
-        r.drawTexture(leg.tex, 192.0f + lw, 174.0f, 280.0f, 24.0f, Color::rgba(1, 1, 1, alpha), 0, 0, 1, 1, 4.0f);
-    }
-    tr.drawText(r, rightLbl, 484.0f + lw, 172.0f, kSt);
+    // Legend bar (for Doppler Radar: full ECCC Rain/Mixed/Snow/Freezing Rain multi-color key!)
+    if (layer == RadarLayerType::Radar) {
+        struct PrecipKey {
+            const char* label;
+            uint32_t c0, c1, c2;
+            bool threeStep;
+        };
+        static const PrecipKey kKeys[4] = {
+            {"PLUIE",   0x96ff96, 0x00d200, 0x007a00, true},
+            {"MÉLANGE", 0xe1bee7, 0xba68c8, 0x8e24aa, true},
+            {"NEIGE",   0x7de8f7, 0x3b9ff2, 0x001ce6, true},
+            {"VERGLAS", 0xffc8c8, 0xff2600, 0xff2600, false},
+        };
+        TextStyle pSt;
+        pSt.font = FontId::InterstateBold;
+        pSt.size = 20;
+        pSt.color = Color::hex(0xe2e8f0, alpha);
 
-    // Region / live indicator on right
+        float kx = 180.0f;
+        const float ky = 174.0f;
+        for (int k = 0; k < 4; ++k) {
+            float lw = tr.measureWidth(kKeys[k].label, FontId::InterstateBold, 20);
+            tr.drawText(r, kKeys[k].label, kx, ky - 2.0f, pSt);
+            kx += lw + 8.0f;
+
+            float sw = kKeys[k].threeStep ? 78.0f : 52.0f;
+            float sh = 18.0f;
+            if (kKeys[k].threeStep) {
+                float half = sw * 0.5f;
+                r.drawGradientRect(kx, ky + 1.0f, half, sh,
+                                   Color::hex(kKeys[k].c0, alpha), Color::hex(kKeys[k].c1, alpha),
+                                   Color::hex(kKeys[k].c0, alpha), Color::hex(kKeys[k].c1, alpha));
+                r.drawGradientRect(kx + half, ky + 1.0f, half, sh,
+                                   Color::hex(kKeys[k].c1, alpha), Color::hex(kKeys[k].c2, alpha),
+                                   Color::hex(kKeys[k].c1, alpha), Color::hex(kKeys[k].c2, alpha));
+            } else {
+                r.drawGradientRect(kx, ky + 1.0f, sw, sh,
+                                   Color::hex(kKeys[k].c0, alpha), Color::hex(kKeys[k].c1, alpha),
+                                   Color::hex(kKeys[k].c0, alpha), Color::hex(kKeys[k].c1, alpha));
+            }
+            r.drawRoundedRect(kx, ky + 1.0f, sw, sh, 3.0f,
+                              Color::rgba(0,0,0,0), Color::rgba(0,0,0,0),
+                              1.0f, Color::rgba(1, 1, 1, 0.35f * alpha));
+            kx += sw + 22.0f;
+        }
+    } else {
+        TextStyle kSt;
+        kSt.font = FontId::InterstateBold;
+        kSt.size = 24;
+        kSt.color = Color::hex(0x94a3b8, alpha);
+        tr.drawText(r, leftLbl, 180.0f, 172.0f, kSt);
+        float lw = tr.measureWidth(leftLbl, FontId::InterstateBold, 24);
+        TextureHandle leg = assets.getTexture(legendImg);
+        if (leg.valid()) {
+            r.drawTexture(leg.tex, 192.0f + lw, 174.0f, 280.0f, 24.0f, Color::rgba(1, 1, 1, alpha), 0, 0, 1, 1, 4.0f);
+        }
+        tr.drawText(r, rightLbl, 484.0f + lw, 172.0f, kSt);
+    }
+
+    // Region / live indicator on right with pulsing broadcast live beacon + frame scrubber
+    int fIdx = 0, fTot = 0;
+    int64_t fEpoch = 0;
+    radar_.getLoopProgress(fIdx, fTot, fEpoch);
+    std::string rightTxt = loopLbl;
+    if (fTot > 1 && fEpoch > 0) {
+        std::string hhmm = formatLocalHHMM(fEpoch);
+        if (!hhmm.empty()) rightTxt += "  •  " + hhmm;
+    }
+
     TextStyle lpSt;
     lpSt.font = FontId::InterstateBold;
-    lpSt.size = 26;
-    lpSt.color = Color::hex(0x00e5ff, alpha);
+    lpSt.size = 24;
+    lpSt.color = Color::hex(0x38bdf8, alpha);
     lpSt.align = TextAlign::Right;
-    tr.drawText(r, loopLbl, 1540.0f, 170.0f, lpSt);
+    float rw = tr.measureWidth(rightTxt, FontId::InterstateBold, 24);
+    tr.drawText(r, rightTxt, 1555.0f, 171.0f, lpSt);
+
+    // Pulsing live dot just left of the live label
+    float livePulse = 0.45f + 0.55f * (0.5f + 0.5f * std::sin(totalTimeSec_ * 4.0f));
+    float dotX = 1555.0f - rw - 16.0f;
+    float dotY = 183.0f;
+    r.drawRadialGlow(dotX, dotY, 10.0f, 10.0f,
+                     Color::hex(0x38bdf8, 0.40f * livePulse * alpha), Color::hex(0x38bdf8, 0.0f));
+    r.drawCircle(dotX, dotY, 4.5f, Color::hex(0x38bdf8, (0.65f + 0.35f * livePulse) * alpha));
+
+    // Sleek broadcast frame-progress bar in top-right of banner when loop frames are loaded
+    if (fTot > 1) {
+        float barW = 160.0f;
+        float barX = 1555.0f - barW;
+        float barY = 112.0f;
+        float segGap = 4.0f;
+        float segW = (barW - segGap * (fTot - 1)) / static_cast<float>(fTot);
+        for (int s = 0; s < fTot; ++s) {
+            bool active = (s <= fIdx);
+            bool current = (s == fIdx);
+            Color c = current ? Color::hex(0x00e5ff, alpha)
+                    : active  ? Color::hex(0x38bdf8, 0.55f * alpha)
+                              : Color::rgba(1.0f, 1.0f, 1.0f, 0.14f * alpha);
+            r.drawRoundedRect(barX + s * (segW + segGap), barY, segW, 5.0f, 2.5f, c, c);
+        }
+    }
 }
 
 void SlideEngine::renderBulletin(GLRenderer& r, TextRenderer& tr, AssetManager& assets,
@@ -1276,7 +1696,7 @@ void SlideEngine::renderBulletin(GLRenderer& r, TextRenderer& tr, AssetManager& 
 
 void SlideEngine::renderBulletinMap(GLRenderer& r, TextRenderer& tr, AssetManager& assets,
                                     const WeatherSnapshot& snap, float alpha) {
-    radar_.render(r, tr, assets, 1.0f / 60.0f, totalTimeSec_);
+    radar_.render(r, tr, assets, lastDtSec_, totalTimeSec_);
     if (snap.activeAlerts.empty()) return;
     const auto& al = snap.activeAlerts[static_cast<size_t>(curSlide_.pageIdx) % snap.activeAlerts.size()];
 
@@ -1396,65 +1816,210 @@ void SlideEngine::renderEnvironmentCanada(GLRenderer& r, TextRenderer& tr, Asset
     tr.drawText(r, "meteo.gc.ca • weather.gc.ca • Gouvernement du Canada  |  Rendu natif C++ SDL2 / OpenGL", cx, 775.0f, fSt);
 }
 
-void SlideEngine::renderBlueLDL(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap) {
-    // 1. Main 1620x135 glass bar at y = 945..1080
+void SlideEngine::renderSapphireLDLBackdrop(GLRenderer& r) const {
+    // 1. Main 1620x135 glass bar at y = 945..1080 with broadcast top-edge specular sheen
     r.drawGradientRect(0.0f, 945.0f, GLRenderer::LOGICAL_W, 135.0f,
                        Color::rgba8(10, 26, 58, 250), Color::rgba8(10, 26, 58, 250),
                        Color::rgba8(6, 15, 33, 252),  Color::rgba8(6, 15, 33, 252));
     r.drawRect(0.0f, 945.0f, GLRenderer::LOGICAL_W, 2.5f, Color::hex(0x00d2ff));
+    r.drawRect(0.0f, 947.5f, GLRenderer::LOGICAL_W, 1.5f, Color::rgba(0.0f, 0.82f, 1.0f, 0.22f));
 
-    // 2. Top floating tabs flush at y = 907..945
-    // Temperature tab (x = 1200..1335, 135x38)
-    r.drawRoundedRect(1200.0f, 907.0f, 135.0f, 38.0f, 6.0f,
-                      Color::rgba8(10, 26, 58, 235), Color::rgba8(6, 15, 33, 245),
+    // Traveling broadcast light glint along the LDL top cyan hairline
+    {
+        float cyc = std::fmod(totalTimeSec_, 7.0f) / 7.0f;
+        float gx = -240.0f + cyc * (GLRenderer::LOGICAL_W + 480.0f);
+        r.drawGradientRect(gx - 180.0f, 944.5f, 180.0f, 3.5f,
+                           Color::rgba(0.5f, 0.95f, 1.0f, 0.0f), Color::rgba(1.0f, 1.0f, 1.0f, 0.85f),
+                           Color::rgba(0.5f, 0.95f, 1.0f, 0.0f), Color::rgba(1.0f, 1.0f, 1.0f, 0.85f));
+        r.drawGradientRect(gx, 944.5f, 180.0f, 3.5f,
+                           Color::rgba(1.0f, 1.0f, 1.0f, 0.85f), Color::rgba(0.5f, 0.95f, 1.0f, 0.0f),
+                           Color::rgba(1.0f, 1.0f, 1.0f, 0.85f), Color::rgba(0.5f, 0.95f, 1.0f, 0.0f));
+    }
+
+    // Subtle 2px slide progress bar tucked neatly right above the LDL border
+    if (curSlide_.durationSec > 0.5f) {
+        float prog = std::clamp(curSlide_.elapsedSec / curSlide_.durationSec, 0.0f, 1.0f);
+        r.drawGradientRect(0.0f, 943.0f, GLRenderer::LOGICAL_W * prog, 2.0f,
+                           Color::rgba(0.0f, 0.72f, 1.0f, 0.15f), Color::rgba(0.45f, 0.96f, 1.0f, 0.78f),
+                           Color::rgba(0.0f, 0.72f, 1.0f, 0.15f), Color::rgba(0.45f, 0.96f, 1.0f, 0.78f));
+    }
+
+    // 2. Top floating tabs aligned cleanly to the right edge (y = 905..945)
+    // Temperature tab (x = 1442..1592, 150x40)
+    r.drawDropShadow(1442.0f, 905.0f, 150.0f, 40.0f, 6.0f, 10.0f, 4.0f, 0.35f);
+    r.drawRoundedRect(1442.0f, 905.0f, 150.0f, 40.0f, 6.0f,
+                      Color::rgba8(10, 26, 58, 238), Color::rgba8(6, 15, 33, 248),
                       1.5f, Color::hex(0x00d2ff));
+    r.drawDropShadow(1252.0f, 905.0f, 180.0f, 40.0f, 6.0f, 10.0f, 4.0f, 0.35f);
+    r.drawRoundedRect(1252.0f, 905.0f, 180.0f, 40.0f, 6.0f,
+                      Color::rgba8(10, 26, 58, 238), Color::rgba8(6, 15, 33, 248),
+                      1.5f, Color::hex(0x00d2ff));
+}
+
+void SlideEngine::renderBlueLDL(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap) {
+    const bool horizon = cfg_.appearance.is2027();
+    const auto navy = Color::hex(0x0b253a);
+    const auto sky = Color::hex(0x38bdf8);
+    const auto white = Color::hex(0xf8fafc);
+    if (horizon) {
+        r.drawRect(0, 901, 1620, 179, navy.withAlpha(0.97f));
+        r.drawRect(0, 901, 1620, 2, sky.withAlpha(0.6f));
+        r.drawRect(0, 945, 1620, 3, sky);
+        r.drawRadialGlow(1190, 1012, 720, 260, sky.withAlpha(0.13f), sky.withAlpha(0));
+        r.drawRect(1390, 903, 130, 42, sky.withAlpha(0.22f));
+        for (float x : {1252, 1390, 1520}) r.drawRect(x, 903, 1, 42, sky.withAlpha(0.6f));
+        TextStyle live;
+        live.size = 18;
+        live.color = white;
+        live.align = TextAlign::Center;
+        live.shadow = false;
+        tr.drawText(r, "EN DIRECT", 1455, 912, live);
+    } else {
+        renderSapphireLDLBackdrop(r);
+    }
     TextStyle tabTemp;
     tabTemp.font = FontId::InterstateBlackCn;
-    tabTemp.size = 28;
+    tabTemp.size = 30;
     tabTemp.align = TextAlign::Center;
     tabTemp.color = Color::rgba(1, 1, 1, 1);
-    tr.drawText(r, (snap.current.hasTemp ? std::to_string(snap.current.temp) : "--") + "°", 1267.5f, 912.0f, tabTemp);
+    tr.drawText(r, (snap.current.hasTemp ? std::to_string(snap.current.temp) : "--") + "°",
+                horizon ? 1570 : 1517, horizon ? 908 : 910, tabTemp);
 
-    // Clock tab (x = 1025..1190, 165x38)
-    r.drawRoundedRect(1025.0f, 907.0f, 165.0f, 38.0f, 6.0f,
-                      Color::rgba8(10, 26, 58, 235), Color::rgba8(6, 15, 33, 245),
-                      1.5f, Color::hex(0x00d2ff));
+    // Clock tab (x = 1252..1432, 180x40)
     std::string ampm;
     std::string clk = formatClock12h(ampm);
     TextStyle clkSt;
     clkSt.font = FontId::InterstateBold;
-    clkSt.size = 24;
+    clkSt.size = 26;
     clkSt.color = Color::rgba(1, 1, 1, 1);
-    float cw = tr.measureWidth(clk, FontId::InterstateBold, 24);
-    float aw = tr.measureWidth(ampm, FontId::InterstateBold, 16);
-    float cx0 = 1025.0f + (165.0f - (cw + 6.0f + aw)) * 0.5f;
-    tr.drawText(r, clk, cx0, 914.0f, clkSt);
+    float cw = tr.measureWidth(clk, FontId::InterstateBold, 26);
+    float aw = tr.measureWidth(ampm, FontId::InterstateBold, 17);
+    float cx0 = 1252.0f + ((horizon ? 138 : 180) - (cw + 6.0f + aw)) * 0.5f;
+    tr.drawText(r, clk, cx0, 912.0f, clkSt);
     TextStyle apSt = clkSt;
-    apSt.size = 16;
+    apSt.size = 17;
     apSt.color = Color::hex(0x38bdf8);
-    tr.drawText(r, ampm, cx0 + cw + 6.0f, 920.0f, apSt);
+    tr.drawText(r, ampm, cx0 + cw + 6.0f, 919.0f, apSt);
 
-    // Data Updated timestamp (right: 610 -> x <= 1010)
+    // Data Updated timestamp (right-aligned just left of clock tab)
+    std::string updText = (horizon ? "MAJ : " : "Mise à jour | ") + snap.lastUpdatedStr;
     TextStyle updSt;
     updSt.font = FontId::InterstateRegular;
-    updSt.size = 16;
+    updSt.size = 17;
     updSt.align = TextAlign::Right;
     updSt.color = snap.fetchError ? Color::hex(0xfca5a5) : Color::hex(0xcbd5e1);
-    tr.drawText(r, "Mise à jour | " + snap.lastUpdatedStr, 1008.0f, 918.0f, updSt);
+    tr.drawText(r, updText, 1236.0f, 916.0f, updSt);
+
+    // 2b. Circulation scrolling ticker bar on top-left of LDL (y = 905..945, without touching update time / clock / temp)
+    if (cfg_.appearance.circulationVisible) {
+        float updW = tr.measureWidth(updText, FontId::InterstateRegular, 17);
+        float barX = 28.0f;
+        float barRight = std::min(1020.0f, 1236.0f - updW - 22.0f);
+        float barW = barRight - barX;
+
+        if (barW >= 260.0f) {
+            // Matching sapphire glass bar sitting cleanly on top of LDL
+            if (!horizon) {
+                r.drawDropShadow(barX, 905.0f, barW, 40.0f, 6.0f, 10.0f, 4.0f, 0.35f);
+                r.drawRoundedRect(barX, 905.0f, barW, 40.0f, 6.0f,
+                                  Color::rgba8(10, 26, 58, 238), Color::rgba8(6, 15, 33, 248),
+                                  1.5f, Color::hex(0x00d2ff));
+            }
+
+            // Left "CIRCULATION" subtle sapphire-slate glass badge (replaces loud orange)
+            const std::string badgeLabel = horizon ? "INFO ROUTIÈRE" : "CIRCULATION";
+            float lblW = tr.measureWidth(badgeLabel, FontId::InterstateBlack, 17);
+            float badgeX = barX + 4.0f;
+            float badgeY = 909.0f;
+            float badgeW = lblW + 34.0f;
+            float badgeH = 32.0f;
+            if (!horizon) r.drawRoundedRect(badgeX, badgeY, badgeW, badgeH, 4.0f,
+                              Color::rgba8(22, 54, 96, 224), Color::rgba8(14, 34, 66, 236),
+                              1.0f, Color::hex(0x38bdf8, 0.50f));
+            // Subtle breathing slate-cyan live status dot inside the badge
+            float cPulse = 0.55f + 0.45f * std::sin(totalTimeSec_ * 2.2f);
+            r.drawCircle(badgeX + 12.0f, badgeY + badgeH * 0.5f, 3.6f,
+                         Color::hex(0x7dd3fc, 0.65f + 0.35f * cPulse));
+
+            TextStyle bSt;
+            bSt.font = FontId::InterstateBlack;
+            bSt.size = 17;
+            bSt.align = TextAlign::Left;
+            bSt.color = Color::hex(0xdbeafe);
+            bSt.shadow = false;
+            tr.drawText(r, badgeLabel, badgeX + 22.0f, 916.0f, bSt);
+
+            // Rebuild cached ticker string only when snapshot circulation state updates
+            if (circCacheEpochMs_ != snap.lastUpdatedEpochMs ||
+                circCacheCount_ != snap.circulationItems.size() ||
+                circCacheReady_ != snap.ready ||
+                circCacheOk_ != snap.circulationFetchedOk ||
+                circTickerText_.empty()) {
+                circCacheEpochMs_ = snap.lastUpdatedEpochMs;
+                circCacheCount_ = snap.circulationItems.size();
+                circCacheReady_ = snap.ready;
+                circCacheOk_ = snap.circulationFetchedOk;
+
+                std::string joined;
+                if (!snap.circulationItems.empty()) {
+                    for (size_t i = 0; i < snap.circulationItems.size(); ++i) {
+                        if (i > 0) joined += "   •   ";
+                        joined += snap.circulationItems[i];
+                    }
+                } else if (!snap.ready) {
+                    joined = "Chargement de l'info circulation (Québec 511)...";
+                } else if (snap.circulationFetchedOk) {
+                    joined = "Aucune entrave majeure signalée sur les axes surveillés — Québec 511";
+                } else {
+                    joined = "Info circulation Québec 511 temporairement indisponible";
+                }
+
+                if (joined != circTickerText_) {
+                    circTickerText_ = std::move(joined);
+                    circTickerWidth_ = tr.measureWidth(circTickerText_, FontId::InterstateBold, 21);
+                    if (circScrollX_ < -circTickerWidth_) {
+                        circScrollX_ = 16.0f;
+                    }
+                }
+            }
+
+            // Clipped scrolling text area right of the badge
+            float clipX = badgeX + badgeW + 10.0f;
+            float clipW = (barX + barW - 12.0f) - clipX;
+            if (clipW > 60.0f && !circTickerText_.empty()) {
+                circLoopWidth_ = std::max(circTickerWidth_ + 96.0f, clipW + 48.0f);
+                r.pushClip(clipX, 907.0f, clipW, 36.0f);
+                TextStyle ctSt;
+                ctSt.font = FontId::InterstateBold;
+                ctSt.size = 21;
+                ctSt.color = Color::hex(0xf1f5f9);
+                ctSt.shadow = true;
+                ctSt.shadowOffsetY = 2.0f;
+
+                float drawX1 = clipX + circScrollX_;
+                tr.drawText(r, circTickerText_, drawX1, 914.5f, ctSt);
+                float drawX2 = drawX1 + circLoopWidth_;
+                if (drawX2 < clipX + clipW + 24.0f) {
+                    tr.drawText(r, circTickerText_, drawX2, 914.5f, ctSt);
+                }
+                r.popClip();
+            }
+        }
+    }
 
     // 3. If custom message or marquee ad crawl is active, draw clipped crawl inside LDL
     if (customMsgActive_ || ldlShowingAd_) {
         const std::string& txt = customMsgActive_ ? customMsgText_ : ldlCrawlText_;
         float& cx = customMsgActive_ ? customMsgX_ : ldlCrawlX_;
-        r.pushClip(40.0f, 960.0f, 1540.0f, 100.0f);
+        r.pushClip(28.0f, 956.0f, 1564.0f, 112.0f);
         TextStyle crSt;
         crSt.font = FontId::InterstateBold;
-        crSt.size = 42;
+        crSt.size = 48;
         crSt.color = customMsgActive_ ? Color::hex(0xffd15c) : Color::rgba(1, 1, 1, 1);
-        tr.drawText(r, txt, cx, 988.0f, crSt);
+        tr.drawText(r, txt, cx, 984.0f, crSt);
         r.popClip();
 
-        float tw = tr.measureWidth(txt, FontId::InterstateBold, 42);
+        float tw = tr.measureWidth(txt, FontId::InterstateBold, 48);
         if (cx + tw < 20.0f) {
             if (customMsgActive_) customMsgActive_ = false;
             else ldlShowingAd_ = false;
@@ -1494,49 +2059,155 @@ void SlideEngine::renderBlueLDL(GLRenderer& r, TextRenderer& tr, AssetManager& a
     if (ldlCityTimerSec_ < 0.22f) fade = ldlCityTimerSec_ / 0.22f;
     else if (ldlCityTimerSec_ > 7.82f) fade = std::max(0.0f, (8.0f - ldlCityTimerSec_) / 0.18f);
 
-    // City name (auto-fit <= 330px)
+    // Dynamic Primary Block (left-anchored at x = 28, no dead gaps)
     std::string upperCity = TextRenderer::toUpperFr(disp.displayName);
-    int cityFontSz = tr.fitFontSize(upperCity, FontId::InterstateBlack, 36, 20, 320.0f);
+    int cityFontSz = tr.fitFontSize(upperCity, FontId::InterstateBlack, 48, horizon ? 18 : 26, horizon ? 260 : 300);
+    float cityW = tr.measureWidth(upperCity, FontId::InterstateBlack, cityFontSz);
     TextStyle cSt;
     cSt.font = FontId::InterstateBlack;
     cSt.size = cityFontSz;
-    cSt.color = Color::hex(0x00e5ff, fade);
-    tr.drawText(r, upperCity, 42.0f, 992.0f + (36 - cityFontSz) * 0.4f, cSt);
+    cSt.color = horizon ? sky.withAlpha(fade) : Color::hex(0x00e5ff, fade);
+    cSt.glow = !horizon;
+    cSt.glowColor = Color::rgba(0.0f, 0.85f, 1.0f, 0.30f * fade);
+    float cityY = (totalCities > 1 ? 978.0f : 986.0f) + (48 - cityFontSz) * 0.45f;
+    if (horizon) {
+        cityW = std::min(cityW, 260.0f);
+        tr.drawTextEllipsis(r, upperCity, 28, cityY, 260, cSt);
+    } else tr.drawText(r, upperCity, 28.0f, cityY, cSt);
 
-    // Primary block: static LDL icon + temp + condition
+    // Subtle city-rotation indicator dots under the city name
+    if (totalCities > 1) {
+        size_t dotCount = std::min<size_t>(totalCities, 12);
+        for (size_t i = 0; i < dotCount; ++i) {
+            bool active = (i == (sel % dotCount));
+            float dx = 32.0f + static_cast<float>(i) * 14.0f;
+            float dy = 1048.0f;
+            r.drawCircle(dx, dy, active ? 4.2f : 3.0f,
+                         active ? Color::hex(0x00e5ff, 0.95f) : Color::rgba(0.58f, 0.64f, 0.72f, 0.38f));
+        }
+    }
+
+    // Weather icon (82x82, positioned dynamically right after city name)
+    float iconX = 28.0f + std::max(cityW, 130.0f) + 20.0f;
     TextureHandle ldlIc = assets.getTexture(weather_.resolveIconPath(disp.iconCode, "ldl", "stills"));
     if (ldlIc.valid()) {
-        r.drawTexture(ldlIc.tex, 378.0f, 982.0f, 58.0f, 58.0f, Color::rgba(1, 1, 1, fade));
+        r.drawTexture(ldlIc.tex, iconX, 971.0f, 82.0f, 82.0f, Color::rgba(1, 1, 1, fade));
     }
+
+    // Temperature (64px bold condensed, tight to icon)
+    float tempX = iconX + 82.0f + 14.0f;
+    std::string tempStr = disp.valid ? (std::to_string(disp.temp) + "°") : "--";
+    if (horizon && disp.valid) tempStr += cfg_.appearance.isMetric() ? "C" : "F";
     TextStyle tSt;
     tSt.font = FontId::InterstateBlackCn;
-    tSt.size = 48;
+    tSt.size = 64;
     tSt.color = Color::rgba(1, 1, 1, fade);
-    tr.drawText(r, disp.valid ? (std::to_string(disp.temp) + "°") : "--", 448.0f, 984.0f, tSt);
+    tr.drawText(r, tempStr, tempX, 976.0f, tSt);
+    float tempW = tr.measureWidth(tempStr, FontId::InterstateBlackCn, 64);
 
+    // Condition text (23px bold, vertically centered for 1 or 2 lines)
+    float condX = tempX + tempW + 16.0f;
+    std::string condUpper = TextRenderer::toUpperFr(disp.condition);
+    float condMaxW = horizon ? std::min(215.0f, 740.0f - condX) : 215.0f;
+    float singleCondW = tr.measureWidth(condUpper, FontId::InterstateBold, 23);
     TextStyle condSt;
     condSt.font = FontId::InterstateBold;
-    condSt.size = 18;
+    condSt.size = 23;
     condSt.color = Color::hex(0xe2e8f0, fade);
-    tr.drawTextWrapped(r, TextRenderer::toUpperFr(disp.condition), 548.0f, 986.0f, 178.0f, 22.0f, 2, condSt);
+    float condUsedW = 0.0f;
+    if (horizon) {
+        condSt.size = 20;
+        condSt.shadow = false;
+        tr.drawTextWrapped(r, condUpper, condX, 972, condMaxW, 24, 2, condSt);
+        condUsedW = condMaxW;
+        if (disp.valid) {
+            condSt.font = FontId::InterstateRegular;
+            condSt.color = white.withAlpha(0.75f * fade);
+            tr.drawText(r, "Ressenti " + std::to_string(disp.feelsLike) + "°", condX, 1025, condSt);
+        }
+    } else if (singleCondW <= condMaxW) {
+        tr.drawText(r, condUpper, condX, 999.0f, condSt);
+        condUsedW = singleCondW;
+    } else {
+        tr.drawTextWrapped(r, condUpper, condX, 984.0f, condMaxW, 27.0f, 2, condSt);
+        condUsedW = condMaxW;
+    }
 
-    // Divider
-    r.drawRect(738.0f, 978.0f, 1.5f, 66.0f, Color::rgba(0.0f, 0.82f, 1.0f, 0.45f * fade));
+    // Dynamic vertical divider (clamped so metrics panel always fills 812..992px cleanly)
+    float divX = std::clamp(condX + condUsedW + 18.0f, 580.0f, 760.0f);
+    r.drawRect(divX, 956.0f, 2.0f, 112.0f, Color::rgba(0.0f, 0.82f, 1.0f, 0.52f * fade));
 
-    // 2-row metrics grid (x = 758..1580)
+    // Full-width, full-height 2-row metrics glass panel (panelX .. 1592, y = 956..1068)
+    float panelX = divX + 16.0f;
+    float panelW = 1592.0f - panelX;
+    if (!horizon) r.drawRoundedRect(panelX, 956.0f, panelW, 112.0f, 8.0f,
+                      Color::rgba8(12, 34, 72, static_cast<int>(118 * fade)),
+                      Color::rgba8(6, 18, 42, static_cast<int>(138 * fade)),
+                      1.0f, Color::rgba(0.0f, 0.82f, 1.0f, 0.24f * fade));
+    // Subtle horizontal separator between Row 1 and Row 2
+    r.drawRect(panelX + 14.0f, 1012.0f, panelW - 28.0f, 1.0f, Color::rgba(0.0f, 0.82f, 1.0f, 0.22f * fade));
+
     bool metric = cfg_.appearance.isMetric();
-    auto drawMetric = [&](float mx, float my, const std::string& lbl, const std::string& val) {
-        TextStyle lh;
-        lh.font = FontId::InterstateBold;
-        lh.size = 17;
-        lh.color = Color::hex(0x38bdf8, fade);
-        tr.drawText(r, lbl, mx, my, lh);
-        float lw = tr.measureWidth(lbl, FontId::InterstateBold, 17);
-        TextStyle lv;
-        lv.font = FontId::InterstateBlackCn;
-        lv.size = 22;
-        lv.color = Color::rgba(1, 1, 1, fade);
-        tr.drawText(r, val, mx + lw + 10.0f, my - 3.0f, lv);
+    struct MetricCell {
+        std::string lbl;
+        std::string val;
+        float weight;
+    };
+
+    auto drawMetricRow = [&](float rowTop, float rowH, const std::vector<MetricCell>& cells) {
+        float totalWeight = 0.0f;
+        for (const auto& c : cells) totalWeight += c.weight;
+        if (totalWeight <= 0.0f) return;
+
+        float curX = panelX;
+        for (size_t i = 0; i < cells.size(); ++i) {
+            float cellW = panelW * (cells[i].weight / totalWeight);
+            if (i > 0) {
+                r.drawRect(curX, rowTop + 9.0f, 1.0f, rowH - 18.0f, Color::rgba(0.0f, 0.82f, 1.0f, 0.24f * fade));
+            }
+
+            int lblSz = horizon ? 18 : 20;
+            int valSz = horizon ? 26 : 29;
+            float gap = 10.0f;
+            float availW = cellW - 22.0f;
+            float lw = tr.measureWidth(cells[i].lbl, FontId::InterstateBold, lblSz);
+            float vw = tr.measureWidth(cells[i].val, FontId::InterstateBlackCn, valSz);
+            if (lw + gap + vw > availW) {
+                valSz = tr.fitFontSize(cells[i].val, FontId::InterstateBlackCn, 29, 19, std::max(40.0f, availW - lw - gap));
+                vw = tr.measureWidth(cells[i].val, FontId::InterstateBlackCn, valSz);
+                if (lw + gap + vw > availW) {
+                    lblSz = 17;
+                    lw = tr.measureWidth(cells[i].lbl, FontId::InterstateBold, lblSz);
+                    valSz = tr.fitFontSize(cells[i].val, FontId::InterstateBlackCn, 27, 17, std::max(40.0f, availW - lw - gap));
+                    vw = tr.measureWidth(cells[i].val, FontId::InterstateBlackCn, valSz);
+                }
+            }
+
+            if (horizon && lw + gap + vw > availW) {
+                lblSz = tr.fitFontSize(cells[i].lbl, FontId::InterstateBold, lblSz, 12, availW - gap - vw);
+                lw = tr.measureWidth(cells[i].lbl, FontId::InterstateBold, lblSz);
+            }
+            float contentW = lw + gap + vw;
+            float startX = curX + std::max(11.0f, (cellW - contentW) * 0.5f);
+            float valY = rowTop + (rowH - static_cast<float>(valSz)) * 0.5f - 1.0f;
+            float lblY = rowTop + (rowH - static_cast<float>(lblSz)) * 0.5f + 1.0f;
+
+            TextStyle lh;
+            lh.font = FontId::InterstateBold;
+            lh.size = lblSz;
+            lh.color = horizon ? white.withAlpha(0.72f * fade) : Color::hex(0x38bdf8, fade);
+            lh.shadow = !horizon;
+            tr.drawText(r, cells[i].lbl, startX, lblY, lh);
+
+            TextStyle lv;
+            lv.font = FontId::InterstateBlackCn;
+            lv.shadow = !horizon;
+            lv.size = valSz;
+            lv.color = Color::rgba(1, 1, 1, fade);
+            tr.drawText(r, cells[i].val, startX + lw + gap, valY, lv);
+
+            curX += cellW;
+        }
     };
 
     std::string wStr = (disp.windSpeed == 0 || disp.windDir == "Calme")
@@ -1545,18 +2216,25 @@ void SlideEngine::renderBlueLDL(GLRenderer& r, TextRenderer& tr, AssetManager& a
         wStr += " RAF. " + std::to_string(disp.gusts);
     }
 
-    // Row 1 (y = 975)
-    drawMetric(758.0f,  976.0f, TextRenderer::toUpperFr(disp.feelsType), std::to_string(disp.feelsLike) + "°");
-    drawMetric(1020.0f, 976.0f, "VENT", wStr);
-    drawMetric(1380.0f, 976.0f, "HUMIDITÉ", std::to_string(disp.humidity) + "%");
+    MetricCell feels{TextRenderer::toUpperFr(disp.feelsType), std::to_string(disp.feelsLike) + "°", horizon ? 1.35f : 1.0f};
+    MetricCell pressure{"PRESSION", disp.pressure + (metric ? " kPa" : " inHg"), 1.35f};
+    MetricCell wind{"VENT", wStr, 1.65f};
+    MetricCell humidity{"HUMIDITÉ", std::to_string(disp.humidity) + "%", 1.0f};
+    std::vector<MetricCell> row1 = {
+        horizon ? wind : feels, horizon ? humidity : wind, horizon ? pressure : humidity
+    };
 
-    // Row 2 (y = 1018)
-    drawMetric(758.0f,  1018.0f, "PRESSION", disp.pressure + (metric ? " kPa" : " inHg"));
-    drawMetric(1020.0f, 1018.0f, "PND.ROSÉE", std::to_string(disp.dewpoint) + "°");
-    drawMetric(1225.0f, 1018.0f, "VISIBILITÉ", disp.visibility + (metric ? " KM" : " MI"));
+    // Row 2 (y = 1012..1068)
+    std::vector<MetricCell> row2 = {
+        horizon ? feels : pressure,
+        {"PND.ROSÉE", std::to_string(disp.dewpoint) + "°", 0.90f},
+        {"VISIBILITÉ", disp.visibility + (metric ? " KM" : " MI"), 1.05f}
+    };
     if (disp.hasHighLow) {
-        drawMetric(1420.0f, 1018.0f, "MAX/MIN", std::to_string(disp.high) + "° / " + std::to_string(disp.low) + "°");
+        row2.push_back({"MAX/MIN", std::to_string(disp.high) + "° / " + std::to_string(disp.low) + "°", 1.10f});
     }
+    drawMetricRow(956.0f, 56.0f, row1);
+    drawMetricRow(1012.0f, 56.0f, row2);
 }
 
 void SlideEngine::renderAlertCrawlLDL(GLRenderer& r, TextRenderer& tr, AssetManager& assets, const WeatherSnapshot& snap) {
@@ -1566,22 +2244,52 @@ void SlideEngine::renderAlertCrawlLDL(GLRenderer& r, TextRenderer& tr, AssetMana
 
     // 1620x278 emergency alert template (Warning.png or Advisory.png)
     TextureHandle tmpl = assets.getTexture(sev ? "images/Warning.png" : "images/Advisory.png");
-    if (tmpl.valid()) {
+    if (cfg_.appearance.is2027()) {
+        r.drawRect(0, 897, 1620, 57, Color::hex(sev ? 0xe11d48 : 0x38bdf8));
+        r.drawRect(0, 954, 1620, 126, Color::hex(0x0b253a));
+    } else if (tmpl.valid()) {
         r.drawTexture(tmpl.tex, 0.0f, 802.0f, GLRenderer::LOGICAL_W, 278.0f);
     } else {
         r.drawRect(0.0f, 802.0f, GLRenderer::LOGICAL_W, 92.0f, sev ? Color::hex(0xb91c1c) : Color::hex(0xeab308));
         r.drawRect(0.0f, 894.0f, GLRenderer::LOGICAL_W, 186.0f, Color::hex(0x0c0c0c));
     }
 
+    // Cache formatted crawl header, single-line message, and measured width per active alert
+    std::string cacheKey = al.key + "|" + al.cityName + "|" + al.area;
+    if (alertCrawlCacheKey_ != cacheKey) {
+        alertCrawlCacheKey_ = cacheKey;
+        alertCrawlHeader_ = TextRenderer::toUpperFr(al.name) + " — " + TextRenderer::toUpperFr(al.cityName);
+        alertCrawlHeaderSz_ = tr.fitFontSize(alertCrawlHeader_, FontId::InterstateBlack, 34, 22, 910.0f);
+
+        std::string flat;
+        flat.reserve(al.area.size() + al.description.size() + 4);
+        auto appendFlat = [&](const std::string& s) {
+            bool prevSp = !flat.empty() && flat.back() == ' ';
+            for (char c : s) {
+                if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+                if (c == ' ') {
+                    if (!prevSp) flat.push_back(' ');
+                    prevSp = true;
+                } else {
+                    flat.push_back(c);
+                    prevSp = false;
+                }
+            }
+        };
+        appendFlat(al.area);
+        if (!al.area.empty() && !al.description.empty()) flat += " : ";
+        appendFlat(al.description);
+        alertCrawlMsg_ = TextRenderer::toUpperFr(flat);
+        alertCrawlWidth_ = tr.measureWidth(alertCrawlMsg_, FontId::InterstateBold, 54);
+    }
+
     // Header title auto-shrunk 34..22px and clipped cleanly before clock at x=1120
-    std::string headerTxt = TextRenderer::toUpperFr(al.name) + " — " + TextRenderer::toUpperFr(al.cityName);
-    int hSz = tr.fitFontSize(headerTxt, FontId::InterstateBlack, 34, 22, 910.0f);
     TextStyle hSt;
     hSt.font = FontId::InterstateBlack;
-    hSt.size = hSz;
+    hSt.size = alertCrawlHeaderSz_;
     hSt.color = sev ? Color::rgba(1, 1, 1, 1) : Color::hex(0x171717);
     hSt.shadow = sev;
-    tr.drawTextEllipsis(r, headerTxt, 139.0f, 905.0f + (34 - hSz) * 0.35f, 920.0f, hSt);
+    tr.drawTextEllipsis(r, alertCrawlHeader_, 139.0f, 905.0f + (34 - alertCrawlHeaderSz_) * 0.35f, 920.0f, hSt);
 
     // Clock on alert bar
     std::string ampm;
@@ -1589,21 +2297,19 @@ void SlideEngine::renderAlertCrawlLDL(GLRenderer& r, TextRenderer& tr, AssetMana
     TextStyle cSt;
     cSt.font = FontId::InterstateBold;
     cSt.size = 34;
-    cSt.color = Color::hex(0xe7e7e7);
+    cSt.color = cfg_.appearance.is2027() ? hSt.color : Color::hex(0xe7e7e7);
     tr.drawText(r, clk, 1120.0f, 905.0f, cSt);
 
-    // Scrolling alert crawl text at bottom (56px bold white)
-    std::string crawlMsg = TextRenderer::toUpperFr(al.area + " : " + al.description);
+    // Scrolling alert crawl text at bottom (54px bold white)
     r.pushClip(0.0f, 960.0f, GLRenderer::LOGICAL_W, 110.0f);
     TextStyle crSt;
     crSt.font = FontId::InterstateBold;
     crSt.size = 54;
     crSt.color = Color::rgba(1, 1, 1, 1);
-    tr.drawText(r, crawlMsg, alertCrawlX_, 990.0f, crSt);
+    tr.drawText(r, alertCrawlMsg_, alertCrawlX_, 990.0f, crSt);
     r.popClip();
 
-    float tw = tr.measureWidth(crawlMsg, FontId::InterstateBold, 54);
-    if (alertCrawlX_ + tw < -40.0f) {
+    if (alertCrawlX_ + alertCrawlWidth_ < -40.0f) {
         alertCrawlIdx_ = (alertCrawlIdx_ + 1) % snap.activeAlerts.size();
         alertCrawlX_ = GLRenderer::LOGICAL_W + 40.0f;
         alertCrawlTonePlayed_ = false;
@@ -1671,8 +2377,8 @@ void SlideEngine::renderColorBars(GLRenderer& r, TextRenderer& tr) {
     s3.size = 26;
     s3.align = TextAlign::Center;
     s3.color = Color::hex(0xfdd835);
-    auto snap = weather_.snapshot();
-    tr.drawText(r, snap.ready ? "EN ATTENTE DE DIFFUSION — PRÊT" : "CHARGEMENT DES DONNÉES MÉTÉO ECCC...",
+    auto snap = weather_.snapshotPtr();
+    tr.drawText(r, snap->ready ? "EN ATTENTE DE DIFFUSION — PRÊT" : "CHARGEMENT DES DONNÉES MÉTÉO ECCC...",
                 810.0f, by + 135.0f, s3);
 
     TextStyle s4;
@@ -1723,7 +2429,8 @@ void SlideEngine::render(GLRenderer& r, TextRenderer& tr, AssetManager& assets) 
         return;
     }
 
-    auto snap = weather_.snapshot();
+    auto snapPtr = weather_.snapshotPtr();
+    const auto& snap = *snapPtr;
     float alpha = smoothFade(curSlide_.elapsedSec, curSlide_.durationSec);
     const std::string& fn = curSlide_.fn;
     int rIdx = 0;
