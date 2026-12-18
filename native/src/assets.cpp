@@ -5,6 +5,7 @@
 #include <turbojpeg.h>
 #include <webp/decode.h>
 #include <webp/demux.h>
+#include <zlib.h>
 
 #include <algorithm>
 #include <cmath>
@@ -62,6 +63,15 @@ AssetManager::~AssetManager() {
 }
 
 void AssetManager::shutdown() {
+    alive_.store(false, std::memory_order_release);
+    std::vector<std::thread> threadsToJoin;
+    {
+        std::lock_guard<std::mutex> lk(bgMu_);
+        threadsToJoin = std::move(bgThreads_);
+    }
+    for (auto& t : threadsToJoin) {
+        if (t.joinable()) t.join();
+    }
     for (auto& [k, th] : staticCache_) {
         GLRenderer::destroyTexture(th.tex);
     }
@@ -301,10 +311,205 @@ TextureHandle AssetManager::getTexture(const std::string& relPath, int svgWidth,
     return th;
 }
 
-AssetManager::AnimAsset* AssetManager::loadAnimatedWebp(const std::string& relPath) {
+bool AssetManager::decodeApngMemory(const uint8_t* data, size_t len, AnimAsset& outAsset) {
+    if (!data || len < 8 || png_sig_cmp(data, 0, 8) != 0) return false;
+
+    auto readBE32 = [](const uint8_t* p) -> uint32_t {
+        return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
+    };
+    auto readBE16 = [](const uint8_t* p) -> uint16_t {
+        return static_cast<uint16_t>((uint16_t(p[0]) << 8) | uint16_t(p[1]));
+    };
+    auto appendBE32 = [](std::vector<uint8_t>& buf, uint32_t v) {
+        buf.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+        buf.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+        buf.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+        buf.push_back(static_cast<uint8_t>(v & 0xFF));
+    };
+    auto appendChunk = [&](std::vector<uint8_t>& buf, const char type[4], const uint8_t* payload, size_t plen) {
+        appendBE32(buf, static_cast<uint32_t>(plen));
+        size_t typePos = buf.size();
+        buf.insert(buf.end(), type, type + 4);
+        if (plen > 0 && payload) buf.insert(buf.end(), payload, payload + plen);
+        uLong crc = crc32(0L, Z_NULL, 0);
+        crc = crc32(crc, buf.data() + typePos, static_cast<uInt>(4 + plen));
+        appendBE32(buf, static_cast<uint32_t>(crc));
+    };
+
+    struct RawChunk {
+        const uint8_t* data = nullptr;
+        size_t len = 0;
+    };
+    struct ApngFrame {
+        uint32_t w = 0, h = 0, x = 0, y = 0;
+        uint16_t delayNum = 1, delayDen = 30;
+        uint8_t disposeOp = 0;
+        uint8_t blendOp = 0;
+        std::vector<RawChunk> idats; // pointers into source buffer (for IDAT or fdAT+4)
+    };
+
+    uint32_t canvasW = 0, canvasH = 0;
+    uint8_t ihdrRaw[13]{};
+    bool hasIhdr = false;
+    bool hasActl = false;
+    uint32_t numFramesDeclared = 0;
+    std::vector<std::pair<std::string, RawChunk>> sharedChunks;
+    std::vector<ApngFrame> frames;
+    bool seenIdat = false;
+
+    size_t pos = 8;
+    while (pos + 12 <= len) {
+        uint32_t clen = readBE32(data + pos);
+        if (pos + 12 + static_cast<size_t>(clen) > len) break;
+        const char* ctype = reinterpret_cast<const char*>(data + pos + 4);
+        const uint8_t* cdata = data + pos + 8;
+
+        if (std::memcmp(ctype, "IHDR", 4) == 0 && clen == 13) {
+            std::memcpy(ihdrRaw, cdata, 13);
+            canvasW = readBE32(cdata);
+            canvasH = readBE32(cdata + 4);
+            hasIhdr = true;
+        } else if (std::memcmp(ctype, "acTL", 4) == 0 && clen >= 8) {
+            numFramesDeclared = readBE32(cdata);
+            hasActl = (numFramesDeclared > 1);
+        } else if (std::memcmp(ctype, "PLTE", 4) == 0 || std::memcmp(ctype, "tRNS", 4) == 0 ||
+                   std::memcmp(ctype, "gAMA", 4) == 0 || std::memcmp(ctype, "cHRM", 4) == 0 ||
+                   std::memcmp(ctype, "sRGB", 4) == 0) {
+            sharedChunks.emplace_back(std::string(ctype, 4), RawChunk{cdata, clen});
+        } else if (std::memcmp(ctype, "fcTL", 4) == 0 && clen >= 26) {
+            if (hasActl && frames.size() < 160) {
+                ApngFrame fr;
+                fr.w = readBE32(cdata + 4);
+                fr.h = readBE32(cdata + 8);
+                fr.x = readBE32(cdata + 12);
+                fr.y = readBE32(cdata + 16);
+                fr.delayNum = readBE16(cdata + 20);
+                fr.delayDen = readBE16(cdata + 22);
+                fr.disposeOp = cdata[24];
+                fr.blendOp = cdata[25];
+                frames.push_back(std::move(fr));
+            }
+        } else if (std::memcmp(ctype, "IDAT", 4) == 0) {
+            seenIdat = true;
+            // Only attach IDAT if an fcTL preceded it (otherwise IDAT is a non-animation fallback image)
+            if (hasActl && !frames.empty() && frames.size() <= 160) {
+                frames.back().idats.push_back({cdata, clen});
+            }
+        } else if (std::memcmp(ctype, "fdAT", 4) == 0 && clen > 4) {
+            if (hasActl && !frames.empty() && frames.size() <= 160) {
+                // Skip 4-byte sequence_number prefix
+                frames.back().idats.push_back({cdata + 4, clen - 4});
+            }
+        } else if (std::memcmp(ctype, "IEND", 4) == 0) {
+            break;
+        }
+        (void)seenIdat;
+        pos += 12 + static_cast<size_t>(clen);
+    }
+
+    if (!hasIhdr || !hasActl || canvasW == 0 || canvasH == 0 || canvasW > 2048 || canvasH > 2048 || frames.empty()) {
+        return false;
+    }
+
+    const size_t canvasBytes = static_cast<size_t>(canvasW) * canvasH * 4;
+    std::vector<uint8_t> canvas(canvasBytes, 0);
+    std::vector<uint8_t> prevCanvas;
+    std::vector<uint8_t> synthPng;
+    synthPng.reserve(canvasBytes + 1024);
+
+    static const uint8_t kPngSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    int lastTs = 0;
+
+    outAsset.frames.clear();
+    outAsset.frames.reserve(frames.size());
+
+    for (const auto& fr : frames) {
+        if (fr.w == 0 || fr.h == 0 || fr.idats.empty()) continue;
+        if (fr.x + fr.w > canvasW || fr.y + fr.h > canvasH) continue;
+
+        synthPng.clear();
+        synthPng.insert(synthPng.end(), kPngSig, kPngSig + 8);
+        uint8_t fIhdr[13];
+        std::memcpy(fIhdr, ihdrRaw, 13);
+        fIhdr[0] = static_cast<uint8_t>((fr.w >> 24) & 0xFF);
+        fIhdr[1] = static_cast<uint8_t>((fr.w >> 16) & 0xFF);
+        fIhdr[2] = static_cast<uint8_t>((fr.w >> 8) & 0xFF);
+        fIhdr[3] = static_cast<uint8_t>(fr.w & 0xFF);
+        fIhdr[4] = static_cast<uint8_t>((fr.h >> 24) & 0xFF);
+        fIhdr[5] = static_cast<uint8_t>((fr.h >> 16) & 0xFF);
+        fIhdr[6] = static_cast<uint8_t>((fr.h >> 8) & 0xFF);
+        fIhdr[7] = static_cast<uint8_t>(fr.h & 0xFF);
+        appendChunk(synthPng, "IHDR", fIhdr, 13);
+        for (const auto& sc : sharedChunks) {
+            appendChunk(synthPng, sc.first.c_str(), sc.second.data, sc.second.len);
+        }
+        for (const auto& id : fr.idats) {
+            appendChunk(synthPng, "IDAT", id.data, id.len);
+        }
+        appendChunk(synthPng, "IEND", nullptr, 0);
+
+        DecodedImage img = decodePngMemory(synthPng.data(), synthPng.size());
+        if (!img.valid()) continue;
+
+        if (fr.disposeOp == 2) {
+            prevCanvas = canvas;
+        }
+
+        // Composite decoded sub-frame onto persistent canvas
+        for (uint32_t row = 0; row < fr.h; ++row) {
+            const uint8_t* srcRow = img.rgba.data() + static_cast<size_t>(row) * fr.w * 4;
+            uint8_t* dstRow = canvas.data() + (static_cast<size_t>(fr.y + row) * canvasW + fr.x) * 4;
+            if (fr.blendOp == 0) {
+                std::memcpy(dstRow, srcRow, static_cast<size_t>(fr.w) * 4);
+            } else {
+                for (uint32_t col = 0; col < fr.w; ++col) {
+                    const uint8_t* sp = srcRow + col * 4;
+                    uint8_t* dp = dstRow + col * 4;
+                    float sa = sp[3] / 255.0f;
+                    float da = dp[3] / 255.0f;
+                    float outA = sa + da * (1.0f - sa);
+                    if (outA <= 0.0001f) {
+                        dp[0] = dp[1] = dp[2] = dp[3] = 0;
+                    } else {
+                        dp[0] = static_cast<uint8_t>(std::clamp((sp[0] * sa + dp[0] * da * (1.0f - sa)) / outA + 0.5f, 0.0f, 255.0f));
+                        dp[1] = static_cast<uint8_t>(std::clamp((sp[1] * sa + dp[1] * da * (1.0f - sa)) / outA + 0.5f, 0.0f, 255.0f));
+                        dp[2] = static_cast<uint8_t>(std::clamp((sp[2] * sa + dp[2] * da * (1.0f - sa)) / outA + 0.5f, 0.0f, 255.0f));
+                        dp[3] = static_cast<uint8_t>(std::clamp(outA * 255.0f + 0.5f, 0.0f, 255.0f));
+                    }
+                }
+            }
+        }
+
+        int den = fr.delayDen ? fr.delayDen : 100;
+        int delayMs = std::max(16, (static_cast<int>(fr.delayNum) * 1000) / den);
+        lastTs += delayMs;
+        AnimAsset::Frame outFr;
+        outFr.endTimestampMs = lastTs;
+        outFr.rgba = canvas;
+        outAsset.frames.push_back(std::move(outFr));
+
+        // Apply dispose_op after capturing frame
+        if (fr.disposeOp == 1) {
+            for (uint32_t row = 0; row < fr.h; ++row) {
+                uint8_t* dstRow = canvas.data() + (static_cast<size_t>(fr.y + row) * canvasW + fr.x) * 4;
+                std::memset(dstRow, 0, static_cast<size_t>(fr.w) * 4);
+            }
+        } else if (fr.disposeOp == 2 && prevCanvas.size() == canvas.size()) {
+            canvas = prevCanvas;
+        }
+    }
+
+    if (outAsset.frames.empty()) return false;
+    outAsset.width = static_cast<int>(canvasW);
+    outAsset.height = static_cast<int>(canvasH);
+    outAsset.totalDurationMs = std::max(1, lastTs);
+    return true;
+}
+
+std::shared_ptr<AssetManager::AnimAsset> AssetManager::loadAnimatedAsset(const std::string& relPath) {
     auto it = animCache_.find(relPath);
     if (it != animCache_.end()) {
-        return it->second.get();
+        return it->second;
     }
 
     // Evict LRU if cache is full
@@ -318,16 +523,17 @@ AssetManager::AnimAsset* AssetManager::loadAnimatedWebp(const std::string& relPa
         }
     }
 
-    auto asset = std::make_unique<AnimAsset>();
+    auto asset = std::make_shared<AnimAsset>();
     std::string absPath = resolvePath(relPath);
     std::vector<uint8_t> raw;
     if (!readFileBytes(absPath, raw)) {
         asset->failed = true;
-        AnimAsset* ptr = asset.get();
-        animCache_[relPath] = std::move(asset);
+        animCache_[relPath] = asset;
         animLru_.push_back(relPath);
-        return ptr;
+        return asset;
     }
+
+    bool spawnedAsyncApng = false;
 
     // Check if WebP
     if (raw.size() >= 12 && std::memcmp(raw.data(), "RIFF", 4) == 0 && std::memcmp(raw.data() + 8, "WEBP", 4) == 0) {
@@ -359,10 +565,59 @@ AssetManager::AnimAsset* AssetManager::loadAnimatedWebp(const std::string& relPa
             }
             WebPAnimDecoderDelete(dec);
         }
+    } else if (raw.size() >= 8 && png_sig_cmp(raw.data(), 0, 8) == 0) {
+        // Animated PNG (APNG) — decode frame 0 immediately (<1ms) and remaining frames off-thread
+        bool hasActl = false;
+        size_t pos = 8;
+        while (pos + 12 <= raw.size()) {
+            uint32_t clen = (uint32_t(raw[pos]) << 24) | (uint32_t(raw[pos+1]) << 16) |
+                            (uint32_t(raw[pos+2]) << 8) | uint32_t(raw[pos+3]);
+            if (pos + 12 + size_t(clen) > raw.size()) break;
+            if (std::memcmp(raw.data() + pos + 4, "acTL", 4) == 0 && clen >= 8) {
+                uint32_t nfr = (uint32_t(raw[pos+8]) << 24) | (uint32_t(raw[pos+9]) << 16) |
+                               (uint32_t(raw[pos+10]) << 8) | uint32_t(raw[pos+11]);
+                hasActl = (nfr > 1);
+                break;
+            }
+            if (std::memcmp(raw.data() + pos + 4, "IDAT", 4) == 0) break;
+            pos += 12 + size_t(clen);
+        }
+
+        if (hasActl && asyncApng_) {
+            DecodedImage firstFrame = decodePngMemory(raw.data(), raw.size());
+            if (firstFrame.valid()) {
+                asset->width = firstFrame.width;
+                asset->height = firstFrame.height;
+                AnimAsset::Frame f0;
+                f0.endTimestampMs = 1000;
+                f0.rgba = std::move(firstFrame.rgba);
+                asset->frames.push_back(std::move(f0));
+                asset->totalDurationMs = 1000;
+                spawnedAsyncApng = true;
+
+                auto rawPtr = std::make_shared<std::vector<uint8_t>>(std::move(raw));
+                std::lock_guard<std::mutex> lk(bgMu_);
+                bgThreads_.emplace_back([this, asset, rawPtr]() {
+                    if (!alive_.load(std::memory_order_acquire)) return;
+                    AnimAsset decoded;
+                    if (decodeApngMemory(rawPtr->data(), rawPtr->size(), decoded) &&
+                        alive_.load(std::memory_order_acquire) &&
+                        decoded.width == asset->width && decoded.height == asset->height &&
+                        !decoded.frames.empty()) {
+                        std::lock_guard<std::mutex> alk(asset->mu);
+                        asset->frames = std::move(decoded.frames);
+                        asset->totalDurationMs = decoded.totalDurationMs;
+                        asset->lastUploadedFrame = -1;
+                    }
+                });
+            }
+        } else if (hasActl) {
+            decodeApngMemory(raw.data(), raw.size(), *asset);
+        }
     }
 
     // Fallback: static image (PNG/JPEG/single-frame)
-    if (asset->frames.empty()) {
+    if (!spawnedAsyncApng && asset->frames.empty()) {
         DecodedImage img = decodeAutoMemory(raw.data(), raw.size());
         if (img.valid()) {
             asset->width = img.width;
@@ -383,16 +638,17 @@ AssetManager::AnimAsset* AssetManager::loadAnimatedWebp(const std::string& relPa
         asset->failed = true;
     }
 
-    AnimAsset* ptr = asset.get();
-    animCache_[relPath] = std::move(asset);
+    animCache_[relPath] = asset;
     animLru_.push_back(relPath);
-    return ptr;
+    return asset;
 }
 
 TextureHandle AssetManager::getAnimatedTexture(const std::string& relPath, uint64_t timeMs) {
-    AnimAsset* a = loadAnimatedWebp(relPath);
-    if (!a || a->failed || a->frames.empty() || !a->tex) return {};
+    auto a = loadAnimatedAsset(relPath);
+    if (!a || a->failed || !a->tex) return {};
 
+    std::lock_guard<std::mutex> lk(a->mu);
+    if (a->frames.empty()) return {};
     if (a->frames.size() > 1 && a->totalDurationMs > 0) {
         int t = static_cast<int>(timeMs % static_cast<uint64_t>(a->totalDurationMs));
         int idx = 0;

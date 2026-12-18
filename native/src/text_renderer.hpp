@@ -111,6 +111,7 @@ private:
     const Glyph* getGlyph(FontId font, int size, uint32_t cp, FontAtlas*& outAtlas);
     void drawLinePass(GLRenderer& r, const std::vector<uint32_t>& cps, float startX, float baselineY,
                       FontId font, int size, float scaleX, float scaleY, float letterSpacing, Color col);
+    void flushGlyphBatch(GLRenderer& r, GLuint atlasTex);
     static std::vector<uint32_t> decodeUtf8(const std::string& s);
 
     FT_Library ft_ = nullptr;
@@ -118,4 +119,6 @@ private:
     void setFontSize(FT_Face face, FontId font, int size) const;
     LoadedFont fonts_[static_cast<size_t>(FontId::Count)];
     std::map<std::pair<int, int>, FontAtlas> atlases_;
+    std::vector<GlyphVertex> glyphBatchScratch_;
+    GLuint glyphBatchTex_ = 0;
 };

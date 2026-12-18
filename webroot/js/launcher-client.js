@@ -208,13 +208,18 @@
 
     // Encoding preset UI sync
     if (data.encoding) {
+      const backend = data.encoding.gpuBackend || 'opengl';
+      const backendLabel = backend === 'vulkan' ? 'Vulkan' : 'OpenGL';
       const encPill = document.getElementById('current-encoding-pill');
-      if (encPill) encPill.textContent = `${data.encoding.resolution} @ ${data.encoding.fps}fps`;
+      if (encPill) encPill.textContent = `${data.encoding.resolution} @ ${data.encoding.fps}fps · ${backendLabel}`;
       document.querySelectorAll('.encoding-res-btn').forEach(btn => {
         btn.classList.toggle('active', btn.getAttribute('data-res') === data.encoding.resolution);
       });
       document.querySelectorAll('.encoding-fps-btn').forEach(btn => {
         btn.classList.toggle('active', Number(btn.getAttribute('data-fps')) === Number(data.encoding.fps));
+      });
+      document.querySelectorAll('.encoding-backend-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-backend') === backend);
       });
     }
 
@@ -713,14 +718,20 @@
     document.getElementById('btn-refresh')?.addEventListener('click', () => apiAction('refresh'));
 
     // Encoding Presets
+    const getActiveBackend = () => {
+      const btn = document.querySelector('.encoding-backend-btn.active');
+      return btn ? btn.getAttribute('data-backend') : 'opengl';
+    };
+
     document.querySelectorAll('.encoding-res-btn').forEach(btn => {
       btn.addEventListener('click', async () => {
         const resolution = btn.getAttribute('data-res');
         const activeFpsBtn = document.querySelector('.encoding-fps-btn.active');
         const fps = activeFpsBtn ? activeFpsBtn.getAttribute('data-fps') : '60';
-        const res = await apiAction('set-encoding', { resolution, fps });
+        const gpuBackend = getActiveBackend();
+        const res = await apiAction('set-encoding', { resolution, fps, gpuBackend });
         if (res && res.success) {
-          showToast(`Preset: ${res.encoding.resolution.toUpperCase()} @ ${res.encoding.fps}fps (${res.encoding.bitrate})`);
+          showToast(`Preset: ${res.encoding.resolution.toUpperCase()} @ ${res.encoding.fps}fps (${res.encoding.gpuBackend === 'vulkan' ? 'Vulkan RADV' : 'OpenGL'})`);
           refreshStatus();
         }
       });
@@ -731,9 +742,25 @@
         const fps = btn.getAttribute('data-fps');
         const activeResBtn = document.querySelector('.encoding-res-btn.active');
         const resolution = activeResBtn ? activeResBtn.getAttribute('data-res') : '1080p';
-        const res = await apiAction('set-encoding', { resolution, fps });
+        const gpuBackend = getActiveBackend();
+        const res = await apiAction('set-encoding', { resolution, fps, gpuBackend });
         if (res && res.success) {
-          showToast(`Preset: ${res.encoding.resolution.toUpperCase()} @ ${res.encoding.fps}fps (${res.encoding.bitrate})`);
+          showToast(`Preset: ${res.encoding.resolution.toUpperCase()} @ ${res.encoding.fps}fps (${res.encoding.gpuBackend === 'vulkan' ? 'Vulkan RADV' : 'OpenGL'})`);
+          refreshStatus();
+        }
+      });
+    });
+
+    document.querySelectorAll('.encoding-backend-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const gpuBackend = btn.getAttribute('data-backend');
+        const activeResBtn = document.querySelector('.encoding-res-btn.active');
+        const activeFpsBtn = document.querySelector('.encoding-fps-btn.active');
+        const resolution = activeResBtn ? activeResBtn.getAttribute('data-res') : '1080p';
+        const fps = activeFpsBtn ? activeFpsBtn.getAttribute('data-fps') : '60';
+        const res = await apiAction('set-encoding', { resolution, fps, gpuBackend });
+        if (res && res.success) {
+          showToast(`GPU Backend: ${gpuBackend === 'vulkan' ? 'Vulkan (RADV)' : 'OpenGL (RadeonSI)'} — restart broadcast to apply`);
           refreshStatus();
         }
       });

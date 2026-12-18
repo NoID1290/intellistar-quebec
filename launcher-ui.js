@@ -369,16 +369,16 @@ function createLauncherRouter(targetObsPort = obsPort) {
 
   // Action Dispatcher
   router.post('/action', async (req, res) => {
-    const { action, output, text, type, duration, script, resolution, fps, enabled } = req.body || {};
+    const { action, output, text, type, duration, script, resolution, fps, gpuBackend, enabled } = req.body || {};
     const options = cppOptions(process.env, __dirname);
 
     try {
       switch (action) {
         case 'set-encoding': {
-          const result = setEncodingPreset({ resolution, fps }, __dirname);
+          const result = setEncodingPreset({ resolution, fps, gpuBackend }, __dirname);
           return res.json({
             success: true,
-            message: `Encoding set to ${formatEncodingText(result)}.`,
+            message: `Encoding set to ${formatEncodingText(result)} (${result.gpuBackend === 'vulkan' ? 'Vulkan RADV' : 'OpenGL'}).`,
             encoding: result,
           });
         }

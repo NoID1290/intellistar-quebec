@@ -94,6 +94,8 @@ private:
 
     // Helper: parse indexed radar slide ("localDoppler5" -> idx=4)
     static bool parseIndexedSlide(const std::string& fn, const std::string& prefix, int& outIdx);
+    static bool isMapSlideFn(const std::string& fn);
+    TransitionType chooseTransition(const std::string& fromFn, const std::string& toFn, bool sameSlidePage);
 
     AppConfig& cfg_;
     WeatherService& weather_;
@@ -106,6 +108,17 @@ private:
     float lastDtSec_ = 1.0f / 60.0f;
     float bootElapsedSec_ = 0.0f;
     bool autoStartAfterBoot_ = true;
+
+    // Horizon 2027 dual-FBO 2D/3D transition state
+    bool hasRenderedSlideFrame_ = false;
+    bool pendingTransitionSwap_ = false;
+    bool transActive_ = false;
+    float transElapsedSec_ = 0.0f;
+    float transDurationSec_ = 0.68f;
+    TransitionType transType_ = TransitionType::PerspectiveSwing3D;
+    bool transSevere_ = false;
+    int transCycleIdx_ = 0;
+    std::string prevSlideFn_;
 
     struct StudioMote {
         float x = 0, y = 0;

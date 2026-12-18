@@ -108,11 +108,12 @@ static bool write_all(int fd, const uint8_t* data, size_t len) {
 // Sender Mode: Shared Monotonic Timecode + Zero-Blocking Async Video + UDP PCM
 // ============================================================================
 
-static SteadyClock::time_point g_sender_epoch;
+static std::atomic<int64_t> g_sender_epoch_ns{0};
 
 static int64_t sender_timecode_100ns() {
-    auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(SteadyClock::now() - g_sender_epoch).count();
-    return ns / 100;
+    int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(SteadyClock::now().time_since_epoch()).count();
+    int64_t epoch_ns = g_sender_epoch_ns.load(std::memory_order_relaxed);
+    return (now_ns - epoch_ns) / 100;
 }
 
 // Audio receiver worker thread (reads raw 16-bit 48kHz stereo PCM over UDP from intellistar-gl/FFmpeg)
@@ -792,7 +793,7 @@ int main(int argc, char* argv[]) {
               << width << "x" << height << " @ " << fps << "fps, "
               << pixfmt << ", audio UDP :" << audio_port << ")...\n" << std::flush;
 
-    g_sender_epoch = SteadyClock::now();
+    g_sender_epoch_ns.store(std::chrono::duration_cast<std::chrono::nanoseconds>(SteadyClock::now().time_since_epoch()).count(), std::memory_order_relaxed);
 
     std::atomic<long long> audio_packets_counter(0);
     std::thread audio_thread;
@@ -840,8 +841,12 @@ int main(int argc, char* argv[]) {
         }
 
         if (total_read == frame_size) {
+            if (video_frames == 0) {
+                g_sender_epoch_ns.store(std::chrono::duration_cast<std::chrono::nanoseconds>(SteadyClock::now().time_since_epoch()).count(), std::memory_order_relaxed);
+            }
             video_frame.p_data = dst;
-            video_frame.timecode = sender_timecode_100ns();
+            // Exact monotonic CFR timecode (100ns units) eliminates receiver jitter!
+            video_frame.timecode = (static_cast<int64_t>(video_frames) * 10000000LL) / std::max(1, fps);
             NDIlib_send_send_video_async_v2(pNDI, &video_frame);
             cur_buf ^= 1;
             video_frames++;

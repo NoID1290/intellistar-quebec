@@ -374,6 +374,13 @@ int TextRenderer::fitFontSize(const std::string& utf8, FontId font, int maxSize,
     return minSize;
 }
 
+void TextRenderer::flushGlyphBatch(GLRenderer& r, GLuint atlasTex) {
+    if (atlasTex && !glyphBatchScratch_.empty()) {
+        r.drawGlyphBatch(atlasTex, glyphBatchScratch_.data(), glyphBatchScratch_.size());
+    }
+    glyphBatchScratch_.clear();
+}
+
 void TextRenderer::drawLinePass(GLRenderer& r, const std::vector<uint32_t>& cps,
                                 float startX, float baselineY, FontId font, int size,
                                 float scaleX, float scaleY, float letterSpacing, Color col) {
@@ -389,8 +396,17 @@ void TextRenderer::drawLinePass(GLRenderer& r, const std::vector<uint32_t>& cps,
             float gw = g->w * scaleX;
             if (gx + gw >= -32.0f && gx <= maxVisX) {
                 float gy = baselineY - g->bearingY * scaleY;
-                r.drawGlyphQuad(atlas->tex, gx, gy, gw, g->h * scaleY,
-                                g->u0, g->v0, g->u1, g->v1, col);
+                float gh = g->h * scaleY;
+                if (glyphBatchTex_ && glyphBatchTex_ != atlas->tex) {
+                    flushGlyphBatch(r, glyphBatchTex_);
+                }
+                glyphBatchTex_ = atlas->tex;
+                glyphBatchScratch_.push_back({gx,      gy,      g->u0, g->v0, col.r, col.g, col.b, col.a});
+                glyphBatchScratch_.push_back({gx + gw, gy,      g->u1, g->v0, col.r, col.g, col.b, col.a});
+                glyphBatchScratch_.push_back({gx + gw, gy + gh, g->u1, g->v1, col.r, col.g, col.b, col.a});
+                glyphBatchScratch_.push_back({gx,      gy,      g->u0, g->v0, col.r, col.g, col.b, col.a});
+                glyphBatchScratch_.push_back({gx + gw, gy + gh, g->u1, g->v1, col.r, col.g, col.b, col.a});
+                glyphBatchScratch_.push_back({gx,      gy + gh, g->u0, g->v1, col.r, col.g, col.b, col.a});
             }
         }
         penX += g->advance * scaleX + letterSpacing;
@@ -412,6 +428,10 @@ void TextRenderer::drawText(GLRenderer& r, const std::string& utf8, float x, flo
     else if (style.align == TextAlign::Right) startX = x - totalW;
 
     float baselineY = y + atlas->ascender * style.scaleY;
+
+    glyphBatchScratch_.clear();
+    glyphBatchScratch_.reserve(cps.size() * 12);
+    glyphBatchTex_ = atlas->tex;
 
     if (style.glow && style.glowColor.a > 0.001f) {
         Color gc = style.glowColor.mulAlpha(style.color.a * 0.45f);
@@ -443,6 +463,8 @@ void TextRenderer::drawText(GLRenderer& r, const std::string& utf8, float x, flo
 
     drawLinePass(r, cps, startX, baselineY, style.font, style.size,
                  style.scaleX, style.scaleY, style.letterSpacing, style.color);
+    flushGlyphBatch(r, glyphBatchTex_);
+    glyphBatchTex_ = 0;
 }
 
 void TextRenderer::drawTextEllipsis(GLRenderer& r, const std::string& utf8, float x, float y,

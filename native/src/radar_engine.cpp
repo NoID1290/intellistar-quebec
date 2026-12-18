@@ -137,94 +137,115 @@ void processCloudImage(DecodedImage& img) {
     }
 }
 
-// Smooths jagged 1km discrete Radar_1km_SfcPrecipType staircase edges into silky
-// broadcast-TV contours using a fast 2-pass separable premultiplied-alpha box blur
-// (runs off-thread during HTTP decode — zero render-loop cost, preserves exact precip hues).
+// Smooths jagged 1km discrete Radar_1km_SfcPrecipType staircase edges while preserving
+// 100% exact ECCC legend RGB hues (blurs alpha coverage mask ONLY — zero RGB muddying).
 void smoothRadarPrecipImage(DecodedImage& img) {
     if (!img.valid()) return;
     const int w = img.width;
     const int h = img.height;
     const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
-    std::vector<float> cur(n * 4, 0.0f);
-    std::vector<float> tmp(n * 4, 0.0f);
 
-    // Convert to premultiplied RGBA floats
+    const std::vector<uint8_t> origRgba = img.rgba;
+    std::vector<float> curA(n, 0.0f);
+    std::vector<float> tmpA(n, 0.0f);
+
     for (size_t i = 0; i < n; ++i) {
-        const uint8_t* p = img.rgba.data() + i * 4;
-        float a = p[3] / 255.0f;
-        cur[i * 4 + 0] = p[0] * a;
-        cur[i * 4 + 1] = p[1] * a;
-        cur[i * 4 + 2] = p[2] * a;
-        cur[i * 4 + 3] = a;
+        curA[i] = origRgba[i * 4 + 3] / 255.0f;
     }
 
-    auto blurPass = [&](int rad) {
+    auto blurAlphaPass = [&](int rad) {
         const float inv = 1.0f / static_cast<float>(2 * rad + 1);
-        // Horizontal pass: cur -> tmp
+        // Horizontal pass: curA -> tmpA
         for (int y = 0; y < h; ++y) {
             const size_t row = static_cast<size_t>(y) * w;
-            float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+            float s = 0.0f;
             for (int k = -rad; k <= rad; ++k) {
                 int x = std::clamp(k, 0, w - 1);
-                const float* p = &cur[(row + x) * 4];
-                s0 += p[0]; s1 += p[1]; s2 += p[2]; s3 += p[3];
+                s += curA[row + x];
             }
             for (int x = 0; x < w; ++x) {
-                float* d = &tmp[(row + x) * 4];
-                d[0] = s0 * inv; d[1] = s1 * inv; d[2] = s2 * inv; d[3] = s3 * inv;
+                tmpA[row + x] = s * inv;
                 int xOut = std::max(0, x - rad);
                 int xIn  = std::min(w - 1, x + rad + 1);
-                const float* pOut = &cur[(row + xOut) * 4];
-                const float* pIn  = &cur[(row + xIn) * 4];
-                s0 += pIn[0] - pOut[0];
-                s1 += pIn[1] - pOut[1];
-                s2 += pIn[2] - pOut[2];
-                s3 += pIn[3] - pOut[3];
+                s += curA[row + xIn] - curA[row + xOut];
             }
         }
-        // Vertical pass: tmp -> cur
+        // Vertical pass: tmpA -> curA
         for (int x = 0; x < w; ++x) {
-            float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+            float s = 0.0f;
             for (int k = -rad; k <= rad; ++k) {
                 int y = std::clamp(k, 0, h - 1);
-                const float* p = &tmp[(static_cast<size_t>(y) * w + x) * 4];
-                s0 += p[0]; s1 += p[1]; s2 += p[2]; s3 += p[3];
+                s += tmpA[static_cast<size_t>(y) * w + x];
             }
             for (int y = 0; y < h; ++y) {
-                float* d = &cur[(static_cast<size_t>(y) * w + x) * 4];
-                d[0] = s0 * inv; d[1] = s1 * inv; d[2] = s2 * inv; d[3] = s3 * inv;
+                curA[static_cast<size_t>(y) * w + x] = s * inv;
                 int yOut = std::max(0, y - rad);
                 int yIn  = std::min(h - 1, y + rad + 1);
-                const float* pOut = &tmp[(static_cast<size_t>(yOut) * w + x) * 4];
-                const float* pIn  = &tmp[(static_cast<size_t>(yIn) * w + x) * 4];
-                s0 += pIn[0] - pOut[0];
-                s1 += pIn[1] - pOut[1];
-                s2 += pIn[2] - pOut[2];
-                s3 += pIn[3] - pOut[3];
+                s += tmpA[static_cast<size_t>(yIn) * w + x] - tmpA[static_cast<size_t>(yOut) * w + x];
             }
         }
     };
 
-    // Two fast passes (rad=3 + rad=2) approximate a smooth Gaussian contour filter
-    blurPass(3);
-    blurPass(2);
+    // Two gentle passes (rad=2 + rad=1) round staircase corners cleanly without washing edges
+    blurAlphaPass(2);
+    blurAlphaPass(1);
 
-    // Un-premultiply and apply crisp soft-thresholded broadcast opacity (88% peak translucency)
-    for (size_t i = 0; i < n; ++i) {
-        float a = cur[i * 4 + 3];
-        uint8_t* p = img.rgba.data() + i * 4;
-        if (a < 0.08f) {
-            p[0] = p[1] = p[2] = p[3] = 0;
-            continue;
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const size_t i = static_cast<size_t>(y) * w + x;
+            const uint8_t origAlpha = origRgba[i * 4 + 3];
+            uint8_t* dst = img.rgba.data() + i * 4;
+
+            float a = curA[i];
+            if (a < 0.08f) {
+                dst[0] = dst[1] = dst[2] = dst[3] = 0;
+                continue;
+            }
+
+            float shapedA = std::clamp((a - 0.14f) / 0.48f, 0.0f, 1.0f);
+            shapedA = shapedA * shapedA * (3.0f - 2.0f * shapedA);
+            const uint8_t outAlpha = static_cast<uint8_t>(std::clamp(shapedA * 238.0f, 0.0f, 238.0f));
+            if (outAlpha == 0) {
+                dst[0] = dst[1] = dst[2] = dst[3] = 0;
+                continue;
+            }
+
+            if (origAlpha >= 128) {
+                // Preserve exact ECCC RGB hue verbatim!
+                dst[0] = origRgba[i * 4 + 0];
+                dst[1] = origRgba[i * 4 + 1];
+                dst[2] = origRgba[i * 4 + 2];
+                dst[3] = outAlpha;
+            } else {
+                // Expanded smooth corner pixel: copy exact RGB from nearest opaque pixel within +-2
+                int bestDistSq = 999;
+                size_t bestIdx = i;
+                for (int dy = -2; dy <= 2; ++dy) {
+                    int ny = y + dy;
+                    if (ny < 0 || ny >= h) continue;
+                    for (int dx = -2; dx <= 2; ++dx) {
+                        int nx = x + dx;
+                        if (nx < 0 || nx >= w) continue;
+                        size_t ni = static_cast<size_t>(ny) * w + nx;
+                        if (origRgba[ni * 4 + 3] >= 128) {
+                            int d2 = dx * dx + dy * dy;
+                            if (d2 < bestDistSq) {
+                                bestDistSq = d2;
+                                bestIdx = ni;
+                            }
+                        }
+                    }
+                }
+                if (bestDistSq < 999) {
+                    dst[0] = origRgba[bestIdx * 4 + 0];
+                    dst[1] = origRgba[bestIdx * 4 + 1];
+                    dst[2] = origRgba[bestIdx * 4 + 2];
+                    dst[3] = outAlpha;
+                } else {
+                    dst[0] = dst[1] = dst[2] = dst[3] = 0;
+                }
+            }
         }
-        float invA = 1.0f / a;
-        // Soft S-curve alpha contour eliminates fuzzy halo while rounding staircase corners cleanly
-        float shapedA = std::clamp((a - 0.12f) / 0.52f, 0.0f, 1.0f);
-        shapedA = shapedA * shapedA * (3.0f - 2.0f * shapedA);
-        p[0] = static_cast<uint8_t>(std::clamp(cur[i * 4 + 0] * invA, 0.0f, 255.0f));
-        p[1] = static_cast<uint8_t>(std::clamp(cur[i * 4 + 1] * invA, 0.0f, 255.0f));
-        p[2] = static_cast<uint8_t>(std::clamp(cur[i * 4 + 2] * invA, 0.0f, 255.0f));
-        p[3] = static_cast<uint8_t>(std::clamp(shapedA * 224.0f, 0.0f, 224.0f));
     }
 }
 
@@ -989,7 +1010,7 @@ void RadarEngine::updateAndDrawWind(GLRenderer& r, TextRenderer& tr, float dtSec
     }
 }
 
-void RadarEngine::drawWindPanel(GLRenderer& r, TextRenderer& tr, float alpha) const {
+void RadarEngine::drawWindPanel(GLRenderer& r, TextRenderer& tr, float alpha, float timeSec) const {
     const Color white = Color::hex(0xf8fafc, alpha);
     const Color blue = Color::hex(0x38bdf8, alpha);
     const Color rule = white.mulAlpha(0.22f);
@@ -1020,23 +1041,22 @@ void RadarEngine::drawWindPanel(GLRenderer& r, TextRenderer& tr, float alpha) co
     const float trim = count ? (6 - count) * 51 : 389;
     constexpr float width = kWindPanelRight - 42;
     r.drawDropShadow(42, 48, width, 814 - trim, 20, 24, 8, 0.45f * alpha);
-    r.drawRoundedRect(42, 48, width, 814 - trim, 20, Color::hex(0x0b253a, 0.96f * alpha),
-                      Color::hex(0x0b253a, 0.84f * alpha), 2, blue.mulAlpha(0.48f));
+    r.drawHorizonGlassPanel(42, 48, width, 814 - trim, 20.0f, timeSec, alpha, false, 27.0f, 106.0f);
     text("MÉTÉO · EN DIRECT", 66, 71, 24, 360, blue);
     text("CHAMP DES VENTS", 64, 106, 41, 362, white, FontId::InterstateBlack);
     text(activeRegion_.displayName, 66, 161, 25, 360, white.mulAlpha(0.82f), FontId::InterstateRegular);
     r.drawRect(43, 211, width - 2, 2, blue.mulAlpha(0.4f));
 
-    const Color inset = white.mulAlpha(0.075f);
     std::string summary = "Données de vent indisponibles";
     if (!cities.empty()) {
         const auto& peak = *cities.front();
         const bool hasGust = gust(&peak) > 0;
-        r.drawRoundedRect(62, 236, 366, 366 - trim, 14, inset, inset, 1.5f, rule);
+        r.drawHorizonInsetCard(62, 236, 366, 366 - trim, 14.0f, timeSec, 0.4f, alpha, false, false);
         text(hasGust ? "RAFALES MAXIMALES" : "VENTS SOUTENUS", 78, 252, 21, 330, blue);
         summary = (hasGust ? "Rafales jusqu’à " : "Vent jusqu’à ") +
                   speed(std::max(peak.windGustsKmh, peak.windSpeedKmh)) + unit + " à " + peak.name;
     }
+    const int maxSpdRef = (!cities.empty()) ? std::max(25, std::max(cities.front()->windGustsKmh, cities.front()->windSpeedKmh)) : 60;
     for (size_t i = 0; i < count; ++i) {
         const auto& c = *cities[i];
         const float y = 297 + 51 * i;
@@ -1046,9 +1066,15 @@ void RadarEngine::drawWindPanel(GLRenderer& r, TextRenderer& tr, float alpha) co
         float vw = std::min(164.0f, tr.measureWidth(value, FontId::InterstateBold, 19));
         text(c.name, 78, y, 21, 324 - vw, white, FontId::InterstateRegular);
         text(value, 412, y + 1, 19, vw, white, FontId::InterstateBold, TextAlign::Right);
+        // Subtle proportional wind-speed bar tucked cleanly under row text (zero layout change)
+        int effSpd = std::max(c.windSpeedKmh, c.windGustsKmh);
+        float barW = 334.0f * std::clamp(static_cast<float>(effSpd) / static_cast<float>(maxSpdRef), 0.12f, 1.0f);
+        Color barCol = windSpeedColor(effSpd, 0.55f * alpha);
+        r.drawGradientRect(78.0f, y + 32.0f, barW, 2.5f,
+                           barCol.mulAlpha(0.35f), barCol, barCol.mulAlpha(0.35f), barCol);
     }
     const float noteY = 625 - trim;
-    r.drawRoundedRect(62, noteY, 366, 94, 12, inset, inset, 1.5f, rule);
+    r.drawHorizonInsetCard(62, noteY, 366, 94, 12.0f, timeSec, 1.1f, alpha, true, false);
     r.drawRoundedRect(64, noteY + 5, 5, 84, 2, blue, blue);
     TextStyle note;
     note.font = FontId::InterstateRegular;
@@ -1269,7 +1295,7 @@ void RadarEngine::render(GLRenderer& r, TextRenderer& tr, AssetManager& /*assets
                     lastLoopEpochSec_ = ready[idx].second;
                     if (activeLayer_ == RadarLayerType::Radar) {
                         r.drawTexture(ready[idx].first, shX, shY, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H,
-                                      Color::rgba(0, 0, 0, 0.38f));
+                                      Color::rgba(0, 0, 0, 0.18f));
                     }
                     r.drawTexture(ready[idx].first, 0, 0, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H);
                 } else {
@@ -1300,8 +1326,8 @@ void RadarEngine::render(GLRenderer& r, TextRenderer& tr, AssetManager& /*assets
                     float aB = std::pow(std::sin(s * static_cast<float>(kPi) * 0.5f), 0.7f);
 
                     if (activeLayer_ == RadarLayerType::Radar) {
-                        r.drawTexture(ready[idxA].first, shX, shY, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H, Color::rgba(0,0,0,0.38f * aA));
-                        r.drawTexture(ready[idxB].first, shX, shY, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H, Color::rgba(0,0,0,0.38f * aB));
+                        r.drawTexture(ready[idxA].first, shX, shY, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H, Color::rgba(0,0,0,0.18f * aA));
+                        r.drawTexture(ready[idxB].first, shX, shY, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H, Color::rgba(0,0,0,0.18f * aB));
                     }
                     r.drawTexture(ready[idxA].first, 0, 0, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H, Color::rgba(1,1,1,aA));
                     r.drawTexture(ready[idxB].first, 0, 0, GLRenderer::LOGICAL_W, GLRenderer::LOGICAL_H, Color::rgba(1,1,1,aB));
@@ -1309,6 +1335,11 @@ void RadarEngine::render(GLRenderer& r, TextRenderer& tr, AssetManager& /*assets
             }
         }
         r.drawVignette(0.32f);
+        if (cfg_.appearance.is2027() && activeLayer_ == RadarLayerType::Radar) {
+            float scx = placedCities_.empty() ? 810.0f : placedCities_[0].sx;
+            float scy = placedCities_.empty() ? 540.0f : placedCities_[0].sy;
+            r.drawRadarSweep(scx, scy, 920.0f, totalTimeSec, 1.0f, false);
+        }
         drawCityPins(r, tr, totalTimeSec);
     } else if (activeLayer_ == RadarLayerType::Wind) {
         r.drawVignette(0.28f);
@@ -1327,6 +1358,9 @@ void RadarEngine::render(GLRenderer& r, TextRenderer& tr, AssetManager& /*assets
         drawQuebecBoundary(r, activeBounds_, 1.0f);
         drawAlertPolygons(r, activeBounds_, totalTimeSec);
         r.drawVignette(0.34f);
+        if (cfg_.appearance.is2027()) {
+            r.drawRadarSweep(810.0f, 540.0f, 920.0f, totalTimeSec, 0.75f, true);
+        }
         // Atmospheric top dark gradient (0..240px)
         r.drawGradientRect(0, 0, GLRenderer::LOGICAL_W, 240.0f,
                            Color::rgba8(3, 10, 22, 230), Color::rgba8(3, 10, 22, 230),

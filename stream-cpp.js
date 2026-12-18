@@ -53,12 +53,14 @@ function cppOptions(env = process.env, appDir = __dirname) {
   const audioPort = Number(env.CPP_AUDIO_PORT || env.NDI_AUDIO_PORT || 18890);
   const runtimeDir = env.XDG_RUNTIME_DIR || `/run/user/${process.getuid ? process.getuid() : 1000}`;
   const encoding = getEncodingPreset(appDir, env);
+  const gpuBackend = (env.CPP_GPU_BACKEND || encoding.gpuBackend || 'opengl').toLowerCase() === 'vulkan' ? 'vulkan' : 'opengl';
 
   return {
     engine: 'cpp',
     output,
     port,
     audioPort,
+    gpuBackend,
     ndiName: env.STREAM_NDI_NAME || 'IntelliSTAR',
     vaapiDevice: env.STREAM_VAAPI_DEVICE || '/dev/dri/renderD128',
     ffmpegPath: env.STREAM_FFMPEG_PATH || 'ffmpeg',
@@ -242,7 +244,10 @@ function createCppBackend(options, dependencies = {}) {
     );
     return {
       engine: 'cpp',
-      renderer: 'intellistar-gl (C++ SDL2/OpenGL)',
+      renderer: options.gpuBackend === 'vulkan'
+        ? 'intellistar-gl (C++ Vulkan/RADV)'
+        : 'intellistar-gl (C++ OpenGL/RadeonSI)',
+      gpuBackend: options.gpuBackend || 'opengl',
       phase,
       error,
       output: options.output,
@@ -367,12 +372,21 @@ function createCppBackend(options, dependencies = {}) {
 
     // 3. Spawn Native C++ OpenGL renderer (intellistar-gl) and attach its stdout
     //    directly to sinkChild's stdin via OS kernel pipe (zero Node.js userspace copying!).
+    const gpuBackend = (env.CPP_GPU_BACKEND || options.gpuBackend || options.encoding.gpuBackend || 'opengl').toLowerCase() === 'vulkan' ? 'vulkan' : 'opengl';
+    const glEnv = { ...env };
+    if (gpuBackend === 'vulkan') {
+      glEnv.MESA_LOADER_DRIVER_OVERRIDE = 'zink';
+    } else {
+      delete glEnv.MESA_LOADER_DRIVER_OVERRIDE;
+    }
+
     const glArgs = [
       '--app-dir', options.appDir,
       '--api-url', `http://127.0.0.1:${options.port}`,
       '--width', String(options.encoding.width),
       '--height', String(options.encoding.height),
       '--fps', String(options.encoding.fps),
+      '--backend', gpuBackend,
       '--pipe-raw-rgba',
       '--audio-udp-port', String(options.audioPort),
     ];
@@ -380,10 +394,10 @@ function createCppBackend(options, dependencies = {}) {
       glArgs.push('--iptv');
     }
 
-    log(`Spawning native C++ renderer: intellistar-gl (${options.encoding.width}x${options.encoding.height}@${options.encoding.fps}fps)...`);
+    log(`Spawning native C++ renderer: intellistar-gl (${options.encoding.width}x${options.encoding.height}@${options.encoding.fps}fps | ${gpuBackend === 'vulkan' ? 'Vulkan RADV' : 'OpenGL RadeonSI'})...`);
     glChild = spawn(options.binPath, glArgs, {
       cwd: options.appDir,
-      env,
+      env: glEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     attachLogs(glChild, 'intellistar-gl');

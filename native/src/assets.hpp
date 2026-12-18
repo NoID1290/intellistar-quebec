@@ -4,10 +4,13 @@
 // and SVG (librsvg + cairo) with LRU GPU texture caching.
 
 #include "gl_renderer.hpp"
+#include <atomic>
 #include <cstdint>
 #include <list>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -32,11 +35,12 @@ public:
 
     void setWebroot(const std::string& webrootDir) { webroot_ = webrootDir; }
     const std::string& webroot() const { return webroot_; }
+    void setAsyncApng(bool enabled) { asyncApng_ = enabled; }
 
     // Static texture (PNG/JPEG/WebP/SVG). Path is relative to webroot (e.g. "images/2026/domestic.png").
     TextureHandle getTexture(const std::string& relPath, int svgWidth = 0, int svgHeight = 0);
 
-    // Animated WebP icon texture: automatically advances frame according to timeMs and uploads via glTexSubImage2D.
+    // Animated WebP / APNG texture: automatically advances frame according to timeMs and uploads via glTexSubImage2D.
     TextureHandle getAnimatedTexture(const std::string& relPath, uint64_t timeMs);
 
     // Pure CPU image decoders (thread-safe, usable from background HTTP/radar threads!)
@@ -51,6 +55,7 @@ public:
 
 private:
     struct AnimAsset {
+        std::mutex mu;
         GLuint tex = 0;
         int width = 0;
         int height = 0;
@@ -65,11 +70,16 @@ private:
     };
 
     std::string resolvePath(const std::string& relPath) const;
-    AnimAsset* loadAnimatedWebp(const std::string& relPath);
+    static bool decodeApngMemory(const uint8_t* data, size_t len, AnimAsset& outAsset);
+    std::shared_ptr<AnimAsset> loadAnimatedAsset(const std::string& relPath);
 
     std::string webroot_;
+    bool asyncApng_ = true;
+    std::atomic<bool> alive_{true};
+    std::mutex bgMu_;
+    std::vector<std::thread> bgThreads_;
     std::unordered_map<std::string, TextureHandle> staticCache_;
-    std::unordered_map<std::string, std::unique_ptr<AnimAsset>> animCache_;
+    std::unordered_map<std::string, std::shared_ptr<AnimAsset>> animCache_;
     std::list<std::string> animLru_;
     static constexpr size_t MAX_ANIM_CACHE = 32;
 };

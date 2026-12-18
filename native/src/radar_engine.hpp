@@ -50,7 +50,7 @@ public:
 
     // Render active map at any FPS (full 1620x1080 background + overlays + city pins + particles)
     void render(GLRenderer& r, TextRenderer& tr, AssetManager& assets, float dtSec, float totalTimeSec);
-    void drawWindPanel(GLRenderer& r, TextRenderer& tr, float alpha) const;
+    void drawWindPanel(GLRenderer& r, TextRenderer& tr, float alpha, float timeSec = 0.0f) const;
 
     // Current radar/satellite loop telemetry for HUD timeline bar
     void getLoopProgress(int& outIdx, int& outTotal, int64_t& outFrameEpochSec) const;

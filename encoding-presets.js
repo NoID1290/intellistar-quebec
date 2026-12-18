@@ -12,6 +12,15 @@ const RESOLUTIONS = {
 };
 
 const FRAME_RATES = [24, 30, 60];
+const GPU_BACKENDS = ['opengl', 'vulkan'];
+
+function normalizeGpuBackend(input) {
+  if (!input) return 'opengl';
+  const str = String(input).trim().toLowerCase();
+  if (str === 'vulkan' || str === 'radv' || str === 'zink' || str === 'vk') return 'vulkan';
+  if (str === 'opengl' || str === 'gl' || str === 'radeonsi') return 'opengl';
+  throw new Error(`Invalid GPU backend '${input}'. Supported: opengl, vulkan.`);
+}
 
 const BITRATES = {
   '720p': { 24: 4000, 30: 4000, 60: 6000 },
@@ -68,6 +77,7 @@ function getEncodingPreset(appDir = __dirname, env = process.env) {
         const resObj = RESOLUTIONS[data.resolution];
         const fps = Number(data.fps);
         const bitrateKbps = data.bitrateKbps || getRecommendedBitrate(data.resolution, fps);
+        const gpuBackend = data.gpuBackend ? normalizeGpuBackend(data.gpuBackend) : 'opengl';
         return {
           preset: `${data.resolution}-${fps}fps`,
           resolution: data.resolution,
@@ -77,6 +87,7 @@ function getEncodingPreset(appDir = __dirname, env = process.env) {
           fps,
           bitrateKbps,
           bitrate: `${bitrateKbps}k`,
+          gpuBackend,
           updatedAt: data.updatedAt || null,
         };
       }
@@ -112,6 +123,7 @@ function getEncodingPreset(appDir = __dirname, env = process.env) {
             fps: validFps,
             bitrateKbps,
             bitrate: `${bitrateKbps}k`,
+            gpuBackend: 'opengl',
             updatedAt: null,
           };
         }
@@ -129,6 +141,7 @@ function getEncodingPreset(appDir = __dirname, env = process.env) {
     fps: 30,
     bitrateKbps: 8000,
     bitrate: '8000k',
+    gpuBackend: 'opengl',
     updatedAt: null,
   };
 }
@@ -240,10 +253,11 @@ function applyEncodingToObs(presetConfig, obsRoots = []) {
   return filesUpdated;
 }
 
-function setEncodingPreset({ resolution, fps }, appDir = __dirname, env = process.env, options = {}) {
+function setEncodingPreset({ resolution, fps, gpuBackend }, appDir = __dirname, env = process.env, options = {}) {
   const current = getEncodingPreset(appDir, env);
   const selectedRes = resolution ? normalizeResolution(resolution) : current.resolution;
   const selectedFps = (fps !== null && fps !== undefined && fps !== '') ? normalizeFps(fps) : current.fps;
+  const selectedBackend = gpuBackend ? normalizeGpuBackend(gpuBackend) : (current.gpuBackend || 'opengl');
 
   const resObj = RESOLUTIONS[selectedRes];
   const bitrateKbps = getRecommendedBitrate(selectedRes, selectedFps);
@@ -258,6 +272,7 @@ function setEncodingPreset({ resolution, fps }, appDir = __dirname, env = proces
     fps: selectedFps,
     bitrateKbps,
     bitrate: `${bitrateKbps}k`,
+    gpuBackend: selectedBackend,
     updatedAt,
   };
 
@@ -325,8 +340,10 @@ function formatEncodingText(preset) {
 module.exports = {
   RESOLUTIONS,
   FRAME_RATES,
+  GPU_BACKENDS,
   normalizeResolution,
   normalizeFps,
+  normalizeGpuBackend,
   getRecommendedBitrate,
   getEncodingPreset,
   setEncodingPreset,

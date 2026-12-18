@@ -12,6 +12,7 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o: /home/deck/intellistar-cpp/nativ
   /usr/include/asm-generic/posix_types.h \
   /usr/include/asm-generic/types.h \
   /usr/include/c++/15.2.0/algorithm \
+  /usr/include/c++/15.2.0/atomic \
   /usr/include/c++/15.2.0/backward/auto_ptr.h \
   /usr/include/c++/15.2.0/backward/binders.h \
   /usr/include/c++/15.2.0/bit \
@@ -22,6 +23,7 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o: /home/deck/intellistar-cpp/nativ
   /usr/include/c++/15.2.0/bits/allocator.h \
   /usr/include/c++/15.2.0/bits/atomic_base.h \
   /usr/include/c++/15.2.0/bits/atomic_lockfree_defines.h \
+  /usr/include/c++/15.2.0/bits/atomic_timed_wait.h \
   /usr/include/c++/15.2.0/bits/atomic_wait.h \
   /usr/include/c++/15.2.0/bits/basic_ios.h \
   /usr/include/c++/15.2.0/bits/basic_ios.tcc \
@@ -29,6 +31,7 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o: /home/deck/intellistar-cpp/nativ
   /usr/include/c++/15.2.0/bits/basic_string.tcc \
   /usr/include/c++/15.2.0/bits/char_traits.h \
   /usr/include/c++/15.2.0/bits/charconv.h \
+  /usr/include/c++/15.2.0/bits/chrono.h \
   /usr/include/c++/15.2.0/bits/codecvt.h \
   /usr/include/c++/15.2.0/bits/concept_check.h \
   /usr/include/c++/15.2.0/bits/cpp_type_traits.h \
@@ -65,6 +68,7 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o: /home/deck/intellistar-cpp/nativ
   /usr/include/c++/15.2.0/bits/ostream.h \
   /usr/include/c++/15.2.0/bits/ostream.tcc \
   /usr/include/c++/15.2.0/bits/ostream_insert.h \
+  /usr/include/c++/15.2.0/bits/parse_numbers.h \
   /usr/include/c++/15.2.0/bits/postypes.h \
   /usr/include/c++/15.2.0/bits/predefined_ops.h \
   /usr/include/c++/15.2.0/bits/ptr_traits.h \
@@ -77,12 +81,14 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o: /home/deck/intellistar-cpp/nativ
   /usr/include/c++/15.2.0/bits/ranges_util.h \
   /usr/include/c++/15.2.0/bits/refwrap.h \
   /usr/include/c++/15.2.0/bits/requires_hosted.h \
+  /usr/include/c++/15.2.0/bits/semaphore_base.h \
   /usr/include/c++/15.2.0/bits/shared_ptr.h \
   /usr/include/c++/15.2.0/bits/shared_ptr_atomic.h \
   /usr/include/c++/15.2.0/bits/shared_ptr_base.h \
   /usr/include/c++/15.2.0/bits/specfun.h \
   /usr/include/c++/15.2.0/bits/std_abs.h \
   /usr/include/c++/15.2.0/bits/std_mutex.h \
+  /usr/include/c++/15.2.0/bits/std_thread.h \
   /usr/include/c++/15.2.0/bits/stl_algo.h \
   /usr/include/c++/15.2.0/bits/stl_algobase.h \
   /usr/include/c++/15.2.0/bits/stl_bvector.h \
@@ -102,7 +108,9 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o: /home/deck/intellistar-cpp/nativ
   /usr/include/c++/15.2.0/bits/streambuf_iterator.h \
   /usr/include/c++/15.2.0/bits/string_view.tcc \
   /usr/include/c++/15.2.0/bits/stringfwd.h \
+  /usr/include/c++/15.2.0/bits/this_thread_sleep.h \
   /usr/include/c++/15.2.0/bits/uniform_int_dist.h \
+  /usr/include/c++/15.2.0/bits/unique_lock.h \
   /usr/include/c++/15.2.0/bits/unique_ptr.h \
   /usr/include/c++/15.2.0/bits/unordered_map.h \
   /usr/include/c++/15.2.0/bits/uses_allocator.h \
@@ -122,6 +130,7 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o: /home/deck/intellistar-cpp/nativ
   /usr/include/c++/15.2.0/cstdio \
   /usr/include/c++/15.2.0/cstdlib \
   /usr/include/c++/15.2.0/cstring \
+  /usr/include/c++/15.2.0/ctime \
   /usr/include/c++/15.2.0/cwchar \
   /usr/include/c++/15.2.0/cwctype \
   /usr/include/c++/15.2.0/debug/assertions.h \
@@ -142,6 +151,7 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o: /home/deck/intellistar-cpp/nativ
   /usr/include/c++/15.2.0/limits \
   /usr/include/c++/15.2.0/list \
   /usr/include/c++/15.2.0/memory \
+  /usr/include/c++/15.2.0/mutex \
   /usr/include/c++/15.2.0/new \
   /usr/include/c++/15.2.0/numbers \
   /usr/include/c++/15.2.0/ostream \
@@ -149,12 +159,16 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o: /home/deck/intellistar-cpp/nativ
   /usr/include/c++/15.2.0/pstl/glue_algorithm_defs.h \
   /usr/include/c++/15.2.0/pstl/glue_memory_defs.h \
   /usr/include/c++/15.2.0/pstl/pstl_config.h \
+  /usr/include/c++/15.2.0/ratio \
+  /usr/include/c++/15.2.0/semaphore \
   /usr/include/c++/15.2.0/stdexcept \
   /usr/include/c++/15.2.0/stdlib.h \
+  /usr/include/c++/15.2.0/stop_token \
   /usr/include/c++/15.2.0/streambuf \
   /usr/include/c++/15.2.0/string \
   /usr/include/c++/15.2.0/string_view \
   /usr/include/c++/15.2.0/system_error \
+  /usr/include/c++/15.2.0/thread \
   /usr/include/c++/15.2.0/tr1/bessel_function.tcc \
   /usr/include/c++/15.2.0/tr1/beta_function.tcc \
   /usr/include/c++/15.2.0/tr1/ell_integral.tcc \
@@ -492,6 +506,7 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o: /home/deck/intellistar-cpp/nativ
   /usr/include/locale.h \
   /usr/include/math.h \
   /usr/include/sched.h \
+  /usr/include/semaphore.h \
   /usr/include/setjmp.h \
   /usr/include/signal.h \
   /usr/include/stdc-predef.h \
@@ -553,6 +568,7 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o: /home/deck/intellistar-cpp/nativ
   /usr/include/x86_64-linux-gnu/bits/pthreadtypes.h \
   /usr/include/x86_64-linux-gnu/bits/sched.h \
   /usr/include/x86_64-linux-gnu/bits/select.h \
+  /usr/include/x86_64-linux-gnu/bits/semaphore.h \
   /usr/include/x86_64-linux-gnu/bits/setjmp.h \
   /usr/include/x86_64-linux-gnu/bits/sigaction.h \
   /usr/include/x86_64-linux-gnu/bits/sigcontext.h \
@@ -630,8 +646,11 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o: /home/deck/intellistar-cpp/nativ
   /usr/include/x86_64-linux-gnu/sys/select.h \
   /usr/include/x86_64-linux-gnu/sys/single_threaded.h \
   /usr/include/x86_64-linux-gnu/sys/syscall.h \
+  /usr/include/x86_64-linux-gnu/sys/time.h \
   /usr/include/x86_64-linux-gnu/sys/types.h \
   /usr/include/x86_64-linux-gnu/sys/ucontext.h \
+  /usr/include/zconf.h \
+  /usr/include/zlib.h \
   /usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include-fixed/pthread.h \
   /usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/float.h \
   /usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/limits.h \
@@ -2380,6 +2399,7 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: /home/deck/intellistar-cpp/native/
   /usr/include/epoxy/gl.h \
   /usr/include/epoxy/gl_generated.h \
   /usr/include/errno.h \
+  /usr/include/fcntl.h \
   /usr/include/features-time64.h \
   /usr/include/features.h \
   /usr/include/freetype2/freetype/config/ftconfig.h \
@@ -2402,6 +2422,7 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: /home/deck/intellistar-cpp/native/
   /usr/include/limits.h \
   /usr/include/linux/close_range.h \
   /usr/include/linux/errno.h \
+  /usr/include/linux/falloc.h \
   /usr/include/linux/limits.h \
   /usr/include/linux/posix_types.h \
   /usr/include/linux/sched/types.h \
@@ -2434,12 +2455,15 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: /home/deck/intellistar-cpp/native/
   /usr/include/x86_64-linux-gnu/asm/unistd_64.h \
   /usr/include/x86_64-linux-gnu/bits/atomic_wide_counter.h \
   /usr/include/x86_64-linux-gnu/bits/byteswap.h \
+  /usr/include/x86_64-linux-gnu/bits/cloexec.h \
   /usr/include/x86_64-linux-gnu/bits/confname.h \
   /usr/include/x86_64-linux-gnu/bits/cpu-set.h \
   /usr/include/x86_64-linux-gnu/bits/endian.h \
   /usr/include/x86_64-linux-gnu/bits/endianness.h \
   /usr/include/x86_64-linux-gnu/bits/environments.h \
   /usr/include/x86_64-linux-gnu/bits/errno.h \
+  /usr/include/x86_64-linux-gnu/bits/fcntl-linux.h \
+  /usr/include/x86_64-linux-gnu/bits/fcntl.h \
   /usr/include/x86_64-linux-gnu/bits/floatn-common.h \
   /usr/include/x86_64-linux-gnu/bits/floatn.h \
   /usr/include/x86_64-linux-gnu/bits/flt-eval-method.h \
@@ -2481,6 +2505,7 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: /home/deck/intellistar-cpp/native/
   /usr/include/x86_64-linux-gnu/bits/sigstksz.h \
   /usr/include/x86_64-linux-gnu/bits/sigthread.h \
   /usr/include/x86_64-linux-gnu/bits/ss_flags.h \
+  /usr/include/x86_64-linux-gnu/bits/stat.h \
   /usr/include/x86_64-linux-gnu/bits/stdint-intn.h \
   /usr/include/x86_64-linux-gnu/bits/stdint-least.h \
   /usr/include/x86_64-linux-gnu/bits/stdint-uintn.h \
@@ -2490,6 +2515,7 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: /home/deck/intellistar-cpp/native/
   /usr/include/x86_64-linux-gnu/bits/stdlib-float.h \
   /usr/include/x86_64-linux-gnu/bits/struct_mutex.h \
   /usr/include/x86_64-linux-gnu/bits/struct_rwlock.h \
+  /usr/include/x86_64-linux-gnu/bits/struct_stat.h \
   /usr/include/x86_64-linux-gnu/bits/syscall.h \
   /usr/include/x86_64-linux-gnu/bits/thread-shared-types.h \
   /usr/include/x86_64-linux-gnu/bits/time.h \
@@ -2519,6 +2545,7 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: /home/deck/intellistar-cpp/native/
   /usr/include/x86_64-linux-gnu/bits/types/stack_t.h \
   /usr/include/x86_64-linux-gnu/bits/types/struct_FILE.h \
   /usr/include/x86_64-linux-gnu/bits/types/struct___jmp_buf_tag.h \
+  /usr/include/x86_64-linux-gnu/bits/types/struct_iovec.h \
   /usr/include/x86_64-linux-gnu/bits/types/struct_itimerspec.h \
   /usr/include/x86_64-linux-gnu/bits/types/struct_sched_param.h \
   /usr/include/x86_64-linux-gnu/bits/types/struct_sigstack.h \
@@ -4432,8 +4459,6 @@ CMakeFiles/intellistar-gl.dir/src/weather_service.cpp.o:
 
 /usr/lib/x86_64-linux-gnu/libharfbuzz.so.0:
 
-/usr/lib/x86_64-linux-gnu/libfontconfig.so.1:
-
 /usr/lib/x86_64-linux-gnu/libexpat.so.1:
 
 /usr/lib/x86_64-linux-gnu/libeconf.so.0:
@@ -4476,11 +4501,15 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o:
 
 /usr/lib/x86_64-linux-gnu/crti.o:
 
-/usr/include/zlib.h:
-
-/usr/include/zconf.h:
-
 /home/deck/intellistar-cpp/native/src/radar_engine.cpp:
+
+/usr/include/x86_64-linux-gnu/bits/fcntl-linux.h:
+
+/usr/lib/x86_64-linux-gnu/libfontconfig.so.1:
+
+/usr/include/x86_64-linux-gnu/bits/cloexec.h:
+
+/usr/include/fcntl.h:
 
 /usr/include/c++/15.2.0/unordered_set:
 
@@ -4636,8 +4665,6 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o:
 
 /usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/amxcomplexintrin.h:
 
-/usr/include/x86_64-linux-gnu/sys/time.h:
-
 /usr/include/x86_64-linux-gnu/bits/in.h:
 
 /usr/include/x86_64-linux-gnu/asm/sockios.h:
@@ -4649,8 +4676,6 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o:
 /usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/wmmintrin.h:
 
 /usr/include/vorbis/vorbisfile.h:
-
-/usr/include/semaphore.h:
 
 /usr/include/ogg/os_types.h:
 
@@ -4671,10 +4696,6 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o:
 /usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/time_members.h:
 
 /usr/include/c++/15.2.0/stack:
-
-/usr/include/c++/15.2.0/semaphore:
-
-/usr/include/c++/15.2.0/mutex:
 
 /usr/include/c++/15.2.0/math.h:
 
@@ -4704,8 +4725,6 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o:
 
 /usr/include/c++/15.2.0/bits/sstream.tcc:
 
-/usr/include/c++/15.2.0/bits/semaphore_base.h:
-
 /usr/lib/x86_64-linux-gnu/libgcc_s.so:
 
 /usr/include/c++/15.2.0/bits/regex_scanner.h:
@@ -4726,10 +4745,6 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o:
 
 /usr/include/c++/15.2.0/bits/random.h:
 
-/usr/include/c++/15.2.0/pstl/glue_numeric_defs.h:
-
-/usr/include/c++/15.2.0/bits/parse_numbers.h:
-
 /usr/include/c++/15.2.0/bits/locale_facets_nonio.tcc:
 
 /usr/include/c++/15.2.0/bits/fs_fwd.h:
@@ -4739,16 +4754,6 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o:
 /usr/include/c++/15.2.0/bits/formatfwd.h:
 
 /usr/include/c++/15.2.0/bits/deque.tcc:
-
-/usr/lib/x86_64-linux-gnu/libpixman-1.so.0:
-
-/usr/include/c++/15.2.0/bits/chrono.h:
-
-/usr/include/c++/15.2.0/bits/atomic_timed_wait.h:
-
-/usr/lib/x86_64-linux-gnu/libpsl.so.5:
-
-/usr/include/c++/15.2.0/atomic:
 
 /usr/include/c++/15.2.0/array:
 
@@ -4816,12 +4821,6 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o:
 
 /usr/include/SDL2/SDL_blendmode.h:
 
-/usr/lib/x86_64-linux-gnu/libgobject-2.0.so:
-
-/usr/include/c++/15.2.0/thread:
-
-/usr/include/SDL2/SDL_atomic.h:
-
 /home/deck/intellistar-cpp/native/src/json.hpp:
 
 /home/deck/intellistar-cpp/native/src/config.hpp:
@@ -4838,11 +4837,17 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o:
 
 /usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/float.h:
 
+/usr/include/zlib.h:
+
+/usr/include/zconf.h:
+
 /usr/lib/x86_64-linux-gnu/libmvec.so.1:
 
 /usr/include/asm-generic/socket.h:
 
 /usr/include/x86_64-linux-gnu/sys/types.h:
+
+/usr/include/x86_64-linux-gnu/sys/time.h:
 
 /usr/include/x86_64-linux-gnu/sys/select.h:
 
@@ -4859,6 +4864,8 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o:
 /usr/include/x86_64-linux-gnu/asm/socket.h:
 
 /usr/include/x86_64-linux-gnu/bits/wchar.h:
+
+/usr/include/x86_64-linux-gnu/bits/stat.h:
 
 /usr/include/freetype2/freetype/config/mac-support.h:
 
@@ -4892,6 +4899,8 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o:
 
 /usr/include/x86_64-linux-gnu/bits/types/sig_atomic_t.h:
 
+/usr/include/linux/falloc.h:
+
 /usr/include/x86_64-linux-gnu/bits/types/mbstate_t.h:
 
 /usr/include/x86_64-linux-gnu/bits/types/cookie_io_functions_t.h:
@@ -4899,10 +4908,6 @@ CMakeFiles/intellistar-gl.dir/src/assets.cpp.o:
 /usr/include/x86_64-linux-gnu/bits/types/clockid_t.h:
 
 /usr/include/x86_64-linux-gnu/bits/types/clock_t.h:
-
-/usr/include/c++/15.2.0/bits/unique_lock.h:
-
-/usr/include/x86_64-linux-gnu/bits/types/__sigval_t.h:
 
 /usr/include/x86_64-linux-gnu/bits/types/__sigset_t.h:
 
@@ -4919,10 +4924,6 @@ CMakeFiles/intellistar-gl.dir/src/http_client.cpp.o:
 /usr/include/x86_64-linux-gnu/bits/timex.h:
 
 /usr/include/x86_64-linux-gnu/bits/time.h:
-
-/usr/include/x86_64-linux-gnu/bits/semaphore.h:
-
-/usr/include/x86_64-linux-gnu/bits/struct_rwlock.h:
 
 /usr/include/x86_64-linux-gnu/bits/struct_mutex.h:
 
@@ -4958,6 +4959,10 @@ CMakeFiles/intellistar-gl.dir/src/gl_renderer.cpp.o:
 
 /usr/include/x86_64-linux-gnu/bits/sigcontext.h:
 
+/usr/include/x86_64-linux-gnu/bits/struct_rwlock.h:
+
+/usr/include/x86_64-linux-gnu/bits/semaphore.h:
+
 /usr/include/x86_64-linux-gnu/bits/sched.h:
 
 /usr/include/x86_64-linux-gnu/bits/setjmp.h:
@@ -4976,31 +4981,23 @@ CMakeFiles/intellistar-gl.dir/src/gl_renderer.cpp.o:
 
 /usr/include/x86_64-linux-gnu/bits/mathcalls-macros.h:
 
-/usr/include/glib-2.0/gio/gdtlsserverconnection.h:
+/usr/include/x86_64-linux-gnu/bits/mathcalls-helper-functions.h:
 
-/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/avx512cdintrin.h:
+/usr/include/x86_64-linux-gnu/bits/math-vector.h:
 
-/usr/include/asm-generic/posix_types.h:
+/usr/include/x86_64-linux-gnu/bits/socket.h:
 
-/usr/include/glib-2.0/gio/gdbusconnection.h:
+/usr/include/x86_64-linux-gnu/bits/long-double.h:
 
-/usr/include/glib-2.0/gio/gdbusutils.h:
+/usr/include/x86_64-linux-gnu/bits/local_lim.h:
 
-/usr/include/c++/15.2.0/cwchar:
+/usr/include/x86_64-linux-gnu/bits/iscanonical.h:
 
-/usr/include/c++/15.2.0/bits/fs_ops.h:
+/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/xtestintrin.h:
 
-/usr/include/glib-2.0/gio/gtlsinteraction.h:
+/usr/include/x86_64-linux-gnu/bits/getopt_posix.h:
 
-/usr/include/glib-2.0/gobject/gobject-visibility.h:
-
-/usr/include/glib-2.0/gio/gdbusobjectskeleton.h:
-
-/usr/include/glib-2.0/gio/gdbusobjectproxy.h:
-
-/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/stdint.h:
-
-/usr/include/glib-2.0/gio/gfilterinputstream.h:
+/usr/include/x86_64-linux-gnu/bits/getopt_core.h:
 
 /usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/raointintrin.h:
 
@@ -5045,14 +5042,6 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o:
 /usr/include/glib-2.0/gio/gsocketlistener.h:
 
 /usr/include/glib-2.0/gio/gactionmap.h:
-
-/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/avx512bf16intrin.h:
-
-/usr/include/glib-2.0/gio/gdtlsconnection.h:
-
-/usr/include/c++/15.2.0/bits/erase_if.h:
-
-/usr/include/x86_64-linux-gnu/bits/endianness.h:
 
 /usr/include/gdk-pixbuf-2.0/gdk-pixbuf/gdk-pixbuf-transform.h:
 
@@ -5116,8 +5105,6 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o:
 
 /usr/include/c++/15.2.0/tr1/legendre_function.tcc:
 
-/usr/include/c++/15.2.0/tr1/hypergeometric.tcc:
-
 /usr/lib/x86_64-linux-gnu/libunistring.so.5:
 
 /usr/include/glib-2.0/gio/gconverterinputstream.h:
@@ -5131,6 +5118,14 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o:
 /usr/include/c++/15.2.0/tr1/ell_integral.tcc:
 
 /usr/include/c++/15.2.0/tr1/beta_function.tcc:
+
+/usr/lib/x86_64-linux-gnu/libgobject-2.0.so:
+
+/usr/include/SDL2/SDL_atomic.h:
+
+/usr/include/c++/15.2.0/thread:
+
+/usr/include/semaphore.h:
 
 /usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/f16cintrin.h:
 
@@ -5164,12 +5159,6 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o:
 
 /usr/include/c++/15.2.0/pstl/glue_algorithm_defs.h:
 
-/usr/include/c++/15.2.0/pstl/execution_defs.h:
-
-/usr/include/glib-2.0/gio/gdbusobjectmanagerserver.h:
-
-/usr/include/c++/15.2.0/ostream:
-
 /home/deck/intellistar-cpp/native/src/weather_service.cpp:
 
 /usr/include/glib-2.0/gio/gremoteactiongroup.h:
@@ -5181,6 +5170,8 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o:
 /usr/include/glib-2.0/glib/gmain.h:
 
 /usr/include/glib-2.0/glib/gmem.h:
+
+/usr/include/c++/15.2.0/mutex:
 
 /usr/include/ctype.h:
 
@@ -5228,8 +5219,6 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o:
 
 /usr/include/webp/demux.h:
 
-/usr/include/x86_64-linux-gnu/bits/math-vector.h:
-
 /usr/include/c++/15.2.0/ext/alloc_traits.h:
 
 /usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/vaesintrin.h:
@@ -5245,6 +5234,56 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o:
 /usr/lib/x86_64-linux-gnu/libz.so:
 
 /usr/include/c++/15.2.0/bits/cxxabi_forced.h:
+
+/usr/include/SDL2/SDL_render.h:
+
+/usr/include/c++/15.2.0/ext/aligned_buffer.h:
+
+/usr/include/x86_64-linux-gnu/bits/fcntl.h:
+
+/usr/include/x86_64-linux-gnu/asm/errno.h:
+
+/usr/include/c++/15.2.0/exception:
+
+/usr/include/glib-2.0/gio/gsocketclient.h:
+
+/usr/include/freetype2/freetype/config/ftstdlib.h:
+
+/usr/include/c++/15.2.0/bits/regex_compiler.tcc:
+
+/usr/include/c++/15.2.0/concepts:
+
+/usr/include/c++/15.2.0/bits/stl_iterator_base_types.h:
+
+/usr/include/glib-2.0/glib/grefcount.h:
+
+/usr/include/gdk-pixbuf-2.0/gdk-pixbuf/gdk-pixbuf-features.h:
+
+/usr/include/glib-2.0/gio/gdbusobjectmanager.h:
+
+/usr/include/c++/15.2.0/cwchar:
+
+/usr/include/glib-2.0/gio/gdbusutils.h:
+
+/usr/include/c++/15.2.0/bits/fs_ops.h:
+
+/usr/include/glib-2.0/gio/gtlsinteraction.h:
+
+/usr/include/glib-2.0/gobject/gobject-visibility.h:
+
+/usr/lib/x86_64-linux-gnu/libcrypto.so.3:
+
+/usr/include/c++/15.2.0/cstring:
+
+/usr/include/SDL2/SDL_metal.h:
+
+/usr/include/x86_64-linux-gnu/bits/types/sigval_t.h:
+
+/usr/include/glib-2.0/gio/gconverter.h:
+
+/usr/include/c++/15.2.0/ext/type_traits.h:
+
+/usr/include/glib-2.0/gobject/gclosure.h:
 
 /usr/lib/x86_64-linux-gnu/libbz2.so.1:
 
@@ -5266,14 +5305,6 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o:
 
 /usr/include/c++/15.2.0/bits/locale_classes.tcc:
 
-/usr/include/glib-2.0/gio/gdebugcontrollerdbus.h:
-
-/usr/include/glib-2.0/gio/gsimplepermission.h:
-
-/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/avx512bwintrin.h:
-
-/usr/include/glib-2.0/gio/gtlsconnection.h:
-
 /usr/include/c++/15.2.0/bits/stl_map.h:
 
 /usr/include/x86_64-linux-gnu/bits/types/stack_t.h:
@@ -5287,12 +5318,6 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o:
 /usr/include/x86_64-linux-gnu/bits/pthreadtypes.h:
 
 /usr/include/glib-2.0/gio/gtlsserverconnection.h:
-
-/usr/include/c++/15.2.0/ios:
-
-/usr/include/c++/15.2.0/bits/locale_classes.h:
-
-/usr/include/c++/15.2.0/cerrno:
 
 /usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/avx512fp16vlintrin.h:
 
@@ -5323,8 +5348,6 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o:
 /usr/include/glib-2.0/gio/gzlibdecompressor.h:
 
 /usr/include/glib-2.0/glib/gqsort.h:
-
-/usr/include/glib-2.0/gio/gdtlsclientconnection.h:
 
 /usr/include/c++/15.2.0/bits/fstream.tcc:
 
@@ -5362,23 +5385,11 @@ CMakeFiles/intellistar-gl.dir/src/slide_engine.cpp.o:
 
 /usr/include/c++/15.2.0/bits/cxxabi_init_exception.h:
 
-/usr/include/c++/15.2.0/bits/memoryfwd.h:
+/usr/lib/x86_64-linux-gnu/libpixman-1.so.0:
 
-/usr/include/glib-2.0/gio/gdbusproxy.h:
+/usr/include/c++/15.2.0/bits/chrono.h:
 
-/usr/include/SDL2/SDL_render.h:
-
-/usr/include/c++/15.2.0/ext/aligned_buffer.h:
-
-/usr/include/x86_64-linux-gnu/asm/errno.h:
-
-/usr/include/glib-2.0/gio/gdbusobject.h:
-
-/usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/basic_file.h:
-
-/usr/include/asm-generic/bitsperlong.h:
-
-/usr/include/c++/15.2.0/bits/concept_check.h:
+/usr/include/glib-2.0/gio/gpollableutils.h:
 
 CMakeFiles/intellistar-gl.dir/src/config.cpp.o:
 
@@ -5387,6 +5398,10 @@ CMakeFiles/intellistar-gl.dir/src/config.cpp.o:
 /usr/include/c++/15.2.0/istream:
 
 /usr/include/c++/15.2.0/algorithm:
+
+/usr/include/glib-2.0/glib/gslice.h:
+
+/usr/include/glib-2.0/gio/gdbusinterfaceskeleton.h:
 
 /usr/include/x86_64-linux-gnu/bits/stdint-least.h:
 
@@ -5399,6 +5414,14 @@ CMakeFiles/intellistar-gl.dir/src/config.cpp.o:
 /usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/error_constants.h:
 
 /usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/gthr.h:
+
+/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/avx512cdintrin.h:
+
+/usr/include/asm-generic/posix_types.h:
+
+/usr/include/glib-2.0/gio/gdbusconnection.h:
+
+/usr/include/glib-2.0/gio/gdtlsserverconnection.h:
 
 /usr/include/libintl.h:
 
@@ -5414,9 +5437,75 @@ CMakeFiles/intellistar-gl.dir/src/config.cpp.o:
 
 /usr/include/locale.h:
 
+/usr/include/c++/15.2.0/bits/memoryfwd.h:
+
 /usr/include/c++/15.2.0/bits/stl_construct.h:
 
+/usr/include/glib-2.0/gio/gdbusobject.h:
+
+/usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/basic_file.h:
+
+/usr/include/asm-generic/bitsperlong.h:
+
+/usr/include/c++/15.2.0/bits/concept_check.h:
+
 /usr/include/asm-generic/errno-base.h:
+
+/usr/include/c++/15.2.0/pstl/execution_defs.h:
+
+/usr/lib/x86_64-linux-gnu/libpsl.so.5:
+
+/usr/include/c++/15.2.0/atomic:
+
+/usr/include/cairo/cairo.h:
+
+/usr/lib/x86_64-linux-gnu/libgmodule-2.0.so.0:
+
+/usr/include/glib-2.0/glib/gatomic.h:
+
+/usr/include/c++/15.2.0/backward/binders.h:
+
+/usr/include/c++/15.2.0/bits/version.h:
+
+/usr/include/c++/15.2.0/bits/erase_if.h:
+
+/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/avx512bf16intrin.h:
+
+/usr/include/glib-2.0/gio/gdtlsconnection.h:
+
+/usr/include/x86_64-linux-gnu/bits/endianness.h:
+
+/usr/include/glib-2.0/gobject/gtype.h:
+
+/usr/include/c++/15.2.0/list:
+
+/usr/include/c++/15.2.0/span:
+
+/usr/include/glib-2.0/gio/gdbusintrospection.h:
+
+/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/avxvnniint16intrin.h:
+
+/usr/include/glib-2.0/gio/gactiongroup.h:
+
+/usr/include/SDL2/SDL_sensor.h:
+
+/usr/include/glib-2.0/glib/deprecated/gallocator.h:
+
+/usr/include/c++/15.2.0/bits/ptr_traits.h:
+
+/usr/include/x86_64-linux-gnu/sys/socket.h:
+
+/usr/include/c++/15.2.0/bits/stl_function.h:
+
+/usr/include/c++/15.2.0/tr1/hypergeometric.tcc:
+
+/usr/include/c++/15.2.0/pstl/glue_numeric_defs.h:
+
+/usr/include/c++/15.2.0/bits/parse_numbers.h:
+
+/usr/include/c++/15.2.0/ostream:
+
+/usr/include/glib-2.0/gio/gdbusobjectmanagerserver.h:
 
 /usr/include/SDL2/SDL_cpuinfo.h:
 
@@ -5427,6 +5516,14 @@ CMakeFiles/intellistar-gl.dir/src/config.cpp.o:
 /usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/amxavx512intrin.h:
 
 /usr/include/glib-2.0/glib/gstrfuncs.h:
+
+CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
+
+/usr/include/x86_64-linux-gnu/bits/types/struct_FILE.h:
+
+/usr/include/c++/15.2.0/bits/codecvt.h:
+
+/usr/include/c++/15.2.0/bits/ranges_util.h:
 
 /usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/pmmintrin.h:
 
@@ -5456,39 +5553,11 @@ CMakeFiles/intellistar-gl.dir/src/config.cpp.o:
 
 /usr/include/asm-generic/errno.h:
 
-/usr/include/c++/15.2.0/span:
+/usr/lib/x86_64-linux-gnu/libgraphite2.so.3:
 
-/usr/include/glib-2.0/gio/gdbusintrospection.h:
+/usr/include/c++/15.2.0/debug/debug.h:
 
-/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/avxvnniint16intrin.h:
-
-/usr/include/glib-2.0/gio/gactiongroup.h:
-
-/usr/include/SDL2/SDL_sensor.h:
-
-/usr/include/glib-2.0/glib/deprecated/gallocator.h:
-
-/usr/include/c++/15.2.0/bits/ptr_traits.h:
-
-/usr/include/x86_64-linux-gnu/sys/socket.h:
-
-/usr/include/c++/15.2.0/bits/stl_function.h:
-
-/usr/include/c++/15.2.0/bits/version.h:
-
-/usr/include/c++/15.2.0/backward/binders.h:
-
-CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
-
-/usr/include/x86_64-linux-gnu/bits/types/struct_FILE.h:
-
-/usr/include/c++/15.2.0/bits/ranges_util.h:
-
-/usr/include/c++/15.2.0/bits/codecvt.h:
-
-/usr/include/glib-2.0/gobject/gtype.h:
-
-/usr/include/c++/15.2.0/list:
+/usr/include/c++/15.2.0/bits/allocated_ptr.h:
 
 /usr/include/c++/15.2.0/bits/ostream.h:
 
@@ -5500,41 +5569,15 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 
 /usr/include/glib-2.0/gio/gtlspassword.h:
 
+/usr/include/x86_64-linux-gnu/bits/sigevent-consts.h:
+
+/usr/include/c++/15.2.0/cwctype:
+
+/usr/include/c++/15.2.0/bits/ranges_algo.h:
+
 /usr/include/x86_64-linux-gnu/bits/syscall.h:
 
 /usr/include/glib-2.0/gio/gthreadedsocketservice.h:
-
-/usr/include/cairo/cairo.h:
-
-/usr/lib/x86_64-linux-gnu/libgmodule-2.0.so.0:
-
-/usr/include/glib-2.0/glib/gatomic.h:
-
-/usr/include/c++/15.2.0/exception:
-
-/usr/include/glib-2.0/gio/gsocketclient.h:
-
-/usr/include/glib-2.0/gio/gdataoutputstream.h:
-
-/usr/include/x86_64-linux-gnu/bits/types/struct_sigstack.h:
-
-/usr/include/glib-2.0/gio/gunixconnection.h:
-
-/usr/lib/x86_64-linux-gnu/libGLX.so.0:
-
-/usr/include/glib-2.0/gio/gdatagrambased.h:
-
-/usr/lib/x86_64-linux-gnu/libbrotlidec.so.1:
-
-/usr/include/c++/15.2.0/bits/algorithmfwd.h:
-
-/usr/include/c++/15.2.0/bits/stl_iterator.h:
-
-/usr/include/c++/15.2.0/bits/uses_allocator.h:
-
-/usr/include/glib-2.0/gio/gcontenttype.h:
-
-/usr/include/glib-2.0/gobject/gobject-autocleanups.h:
 
 /usr/include/x86_64-linux-gnu/bits/types/error_t.h:
 
@@ -5545,6 +5588,12 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 /lib64/ld-linux-x86-64.so.2:
 
 /usr/include/c++/15.2.0/bits/string_view.tcc:
+
+/usr/include/SDL2/SDL_timer.h:
+
+/usr/include/glib-2.0/gio/gvolume.h:
+
+/usr/include/c++/15.2.0/bits/ranges_base.h:
 
 /usr/include/x86_64-linux-gnu/bits/typesizes.h:
 
@@ -5583,6 +5632,20 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 /usr/include/glib-2.0/gio/gunixfdlist.h:
 
 /usr/include/webp/types.h:
+
+/usr/include/c++/15.2.0/bits/atomic_timed_wait.h:
+
+/usr/include/c++/15.2.0/bits/semaphore_base.h:
+
+/usr/include/c++/15.2.0/new:
+
+/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/movdirintrin.h:
+
+/usr/include/c++/15.2.0/bits/shared_ptr.h:
+
+/usr/lib/x86_64-linux-gnu/libxcb-render.so.0:
+
+/usr/include/glib-2.0/gio/gfileinputstream.h:
 
 /usr/include/c++/15.2.0/codecvt:
 
@@ -5630,6 +5693,28 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 
 /usr/include/c++/15.2.0/bits/refwrap.h:
 
+/usr/include/glib-2.0/gio/gdataoutputstream.h:
+
+/usr/include/x86_64-linux-gnu/bits/types/struct_sigstack.h:
+
+/usr/include/glib-2.0/gio/gunixconnection.h:
+
+/usr/lib/x86_64-linux-gnu/libGLX.so.0:
+
+/usr/include/glib-2.0/gio/gdatagrambased.h:
+
+/usr/lib/x86_64-linux-gnu/libbrotlidec.so.1:
+
+/usr/include/c++/15.2.0/bits/algorithmfwd.h:
+
+/usr/include/c++/15.2.0/bits/stl_iterator.h:
+
+/usr/include/c++/15.2.0/bits/uses_allocator.h:
+
+/usr/include/glib-2.0/gio/gcontenttype.h:
+
+/usr/include/glib-2.0/gobject/gobject-autocleanups.h:
+
 /usr/include/glib-2.0/gio/gioenumtypes.h:
 
 /usr/include/c++/15.2.0/bits/ostream.tcc:
@@ -5637,6 +5722,12 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 /usr/include/c++/15.2.0/bits/ranges_uninitialized.h:
 
 /usr/include/glib-2.0/gio/gdbusaddress.h:
+
+/usr/include/c++/15.2.0/semaphore:
+
+/usr/include/x86_64-linux-gnu/gnu/stubs-64.h:
+
+/usr/include/glib-2.0/gio/gsettings.h:
 
 /usr/include/c++/15.2.0/bits/fs_path.h:
 
@@ -5654,29 +5745,35 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 
 /usr/include/c++/15.2.0/bits/stringfwd.h:
 
-/usr/include/c++/15.2.0/new:
-
-/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/movdirintrin.h:
-
-/usr/include/c++/15.2.0/bits/shared_ptr.h:
-
-/usr/lib/x86_64-linux-gnu/libxcb-render.so.0:
-
-/usr/include/glib-2.0/gio/gfileinputstream.h:
-
 /usr/include/c++/15.2.0/bits/specfun.h:
 
 /usr/include/cairo/cairo-version.h:
-
-/usr/include/x86_64-linux-gnu/bits/iscanonical.h:
 
 /usr/include/c++/15.2.0/bits/stl_stack.h:
 
 /usr/include/c++/15.2.0/bits/shared_ptr_base.h:
 
+/usr/include/c++/15.2.0/backward/auto_ptr.h:
+
+/usr/include/c++/15.2.0/ratio:
+
+/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/xmmintrin.h:
+
+/usr/include/x86_64-linux-gnu/bits/mathcalls.h:
+
+/usr/include/x86_64-linux-gnu/bits/endian.h:
+
+/usr/include/c++/15.2.0/cstddef:
+
 /usr/include/c++/15.2.0/bitset:
 
 /usr/include/c++/15.2.0/bits/std_mutex.h:
+
+/usr/include/freetype2/ft2build.h:
+
+/usr/include/x86_64-linux-gnu/bits/libm-simd-decl-stubs.h:
+
+/usr/include/c++/15.2.0/bits/std_thread.h:
 
 /usr/include/SDL2/SDL_rect.h:
 
@@ -5684,29 +5781,27 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 
 /usr/include/c++/15.2.0/bits/stl_bvector.h:
 
-/usr/include/glib-2.0/gio/gbufferedoutputstream.h:
+/usr/include/c++/15.2.0/ios:
 
-/usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/os_defines.h:
+/usr/include/c++/15.2.0/bits/locale_classes.h:
 
-/usr/include/c++/15.2.0/ratio:
+/usr/include/c++/15.2.0/cerrno:
 
-/usr/include/c++/15.2.0/backward/auto_ptr.h:
+/usr/include/x86_64-linux-gnu/bits/types/__sigval_t.h:
 
-/usr/include/glib-2.0/gio/gdbusinterfaceskeleton.h:
-
-/usr/include/glib-2.0/glib/gslice.h:
-
-/usr/include/c++/15.2.0/limits:
-
-/usr/include/glib-2.0/gio/gmountoperation.h:
-
-/usr/include/glib-2.0/gio/gdbusobjectmanager.h:
-
-/usr/include/gdk-pixbuf-2.0/gdk-pixbuf/gdk-pixbuf-features.h:
+/usr/include/c++/15.2.0/bits/unique_lock.h:
 
 /usr/include/c++/15.2.0/cstdint:
 
 /usr/include/c++/15.2.0/pstl/pstl_config.h:
+
+/usr/include/glib-2.0/gio/gbufferedoutputstream.h:
+
+/usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/os_defines.h:
+
+/usr/include/c++/15.2.0/limits:
+
+/usr/include/glib-2.0/gio/gmountoperation.h:
 
 /usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/keylockerintrin.h:
 
@@ -5756,9 +5851,9 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 
 /usr/include/c++/15.2.0/bits/unique_ptr.h:
 
-/usr/include/c++/15.2.0/bits/node_handle.h:
-
 /usr/include/gdk-pixbuf-2.0/gdk-pixbuf/gdk-pixbuf-core.h:
+
+/usr/include/c++/15.2.0/bits/node_handle.h:
 
 /usr/include/glib-2.0/glib/gbacktrace.h:
 
@@ -5780,16 +5875,6 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 
 /usr/include/c++/15.2.0/bits/utility.h:
 
-/usr/include/freetype2/freetype/config/public-macros.h:
-
-/usr/include/glib-2.0/gobject/gparamspecs.h:
-
-/usr/include/glib-2.0/gio/gdbusserver.h:
-
-/usr/lib/x86_64-linux-gnu/libcrypto.so.3:
-
-/usr/include/c++/15.2.0/cstring:
-
 /usr/include/c++/15.2.0/bits/vector.tcc:
 
 /usr/include/c++/15.2.0/string_view:
@@ -5799,8 +5884,6 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 /usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/cpu_defines.h:
 
 /usr/include/glib-2.0/glib/gcharset.h:
-
-/usr/include/x86_64-linux-gnu/bits/mathcalls-helper-functions.h:
 
 /usr/include/ogg/config_types.h:
 
@@ -5816,59 +5899,45 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 
 /usr/include/glib-2.0/gio/gfileoutputstream.h:
 
-/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/xmmintrin.h:
-
-/usr/include/x86_64-linux-gnu/bits/mathcalls.h:
-
-/usr/include/x86_64-linux-gnu/bits/endian.h:
-
-/usr/include/c++/15.2.0/cstddef:
-
-/usr/include/SDL2/SDL_metal.h:
-
-/usr/include/x86_64-linux-gnu/bits/types/sigval_t.h:
-
-/usr/include/glib-2.0/gio/gconverter.h:
-
-/usr/include/c++/15.2.0/ext/type_traits.h:
-
-/usr/include/glib-2.0/gobject/gclosure.h:
-
 /usr/lib/x86_64-linux-gnu/libdav1d.so.7:
-
-/usr/include/c++/15.2.0/cmath:
 
 /usr/include/glib-2.0/glib/glib-autocleanups.h:
 
-/usr/include/x86_64-linux-gnu/bits/sigevent-consts.h:
+/usr/include/c++/15.2.0/cmath:
 
-/usr/include/c++/15.2.0/bits/ranges_algo.h:
+/usr/include/glib-2.0/gio/gdbusobjectproxy.h:
 
-/usr/include/c++/15.2.0/cwctype:
+/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/stdint.h:
+
+/usr/include/glib-2.0/gio/gfilterinputstream.h:
+
+/usr/include/glib-2.0/gio/gdbusobjectskeleton.h:
+
+/usr/include/glib-2.0/gio/gdbusproxy.h:
+
+/usr/include/freetype2/freetype/config/public-macros.h:
+
+/usr/include/glib-2.0/gobject/gparamspecs.h:
+
+/usr/include/glib-2.0/gio/gdbusserver.h:
+
+/usr/include/glib-2.0/gio/gdebugcontrollerdbus.h:
+
+/usr/include/glib-2.0/gio/gsimplepermission.h:
+
+/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/avx512bwintrin.h:
+
+/usr/include/glib-2.0/gio/gtlsconnection.h:
 
 /usr/include/glib-2.0/gio/gapplication.h:
 
-/usr/include/glib-2.0/gio/gdrive.h:
+/usr/include/c++/15.2.0/debug/assertions.h:
 
 /usr/include/c++/15.2.0/bits/exception_ptr.h:
 
-/usr/include/c++/15.2.0/debug/assertions.h:
+/usr/include/glib-2.0/gio/gdrive.h:
 
-/usr/include/freetype2/freetype/config/ftstdlib.h:
-
-/usr/include/c++/15.2.0/bits/regex_compiler.tcc:
-
-/usr/include/c++/15.2.0/concepts:
-
-/usr/include/c++/15.2.0/bits/stl_iterator_base_types.h:
-
-/usr/include/glib-2.0/glib/grefcount.h:
-
-/usr/include/c++/15.2.0/bits/allocated_ptr.h:
-
-/usr/lib/x86_64-linux-gnu/libgraphite2.so.3:
-
-/usr/include/c++/15.2.0/debug/debug.h:
+/usr/include/glib-2.0/gio/gdtlsclientconnection.h:
 
 /usr/include/SDL2/SDL_locale.h:
 
@@ -5883,6 +5952,10 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 /usr/include/x86_64-linux-gnu/bits/types/struct_osockaddr.h:
 
 /usr/include/glib-2.0/gio/gemblemedicon.h:
+
+/usr/include/x86_64-linux-gnu/bits/libc-header-start.h:
+
+/usr/include/glib-2.0/gio/gfileicon.h:
 
 /usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/fmaintrin.h:
 
@@ -5927,10 +6000,6 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 /usr/include/glib-2.0/gio/gio-visibility.h:
 
 /usr/include/time.h:
-
-/usr/lib/gcc/x86_64-unknown-linux-gnu/15.2.0/include/xtestintrin.h:
-
-/usr/include/x86_64-linux-gnu/bits/getopt_posix.h:
 
 /usr/include/glib-2.0/gio/gioerror.h:
 
@@ -6018,14 +6087,6 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 
 /usr/include/glib-2.0/gio/gpropertyaction.h:
 
-/usr/include/glib-2.0/gio/gpollableutils.h:
-
-/usr/include/SDL2/SDL_timer.h:
-
-/usr/include/c++/15.2.0/bits/ranges_base.h:
-
-/usr/include/glib-2.0/gio/gvolume.h:
-
 /usr/include/glib-2.0/gio/gpowerprofilemonitor.h:
 
 /usr/include/ogg/ogg.h:
@@ -6045,10 +6106,6 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 /usr/include/glib-2.0/gio/gseekable.h:
 
 /usr/include/glib-2.0/gio/gsocketservice.h:
-
-/usr/include/x86_64-linux-gnu/gnu/stubs-64.h:
-
-/usr/include/glib-2.0/gio/gsettings.h:
 
 /usr/include/glib-2.0/gio/gsettingsschema.h:
 
@@ -6162,6 +6219,12 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 
 /usr/include/glib-2.0/glib/gbitlock.h:
 
+/usr/include/x86_64-linux-gnu/bits/fp-logb.h:
+
+/usr/include/c++/15.2.0/compare:
+
+/usr/include/glib-2.0/glib/goption.h:
+
 /usr/include/c++/15.2.0/bits/atomic_lockfree_defines.h:
 
 /usr/include/glib-2.0/glib/gbookmarkfile.h:
@@ -6182,9 +6245,9 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 
 /usr/include/glib-2.0/glib/genviron.h:
 
-/usr/include/c++/15.2.0/streambuf:
-
 /usr/include/x86_64-linux-gnu/bits/fp-fast.h:
+
+/usr/include/c++/15.2.0/streambuf:
 
 /usr/include/glib-2.0/glib/gslist.h:
 
@@ -6344,10 +6407,6 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 
 /usr/include/glib-2.0/gobject/gsignalgroup.h:
 
-/usr/include/glib-2.0/gio/gfileicon.h:
-
-/usr/include/x86_64-linux-gnu/bits/libc-header-start.h:
-
 /usr/include/glib-2.0/gobject/gsourceclosure.h:
 
 /usr/include/linux/errno.h:
@@ -6369,6 +6428,10 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 /usr/include/c++/15.2.0/tuple:
 
 /usr/include/libpng16/pnglibconf.h:
+
+/usr/include/x86_64-linux-gnu/bits/floatn-common.h:
+
+/usr/include/linux/sched/types.h:
 
 /home/deck/intellistar-cpp/native/src/audio_engine.hpp:
 
@@ -6403,6 +6466,8 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 /usr/include/setjmp.h:
 
 /usr/include/math.h:
+
+/usr/include/x86_64-linux-gnu/bits/struct_stat.h:
 
 /usr/include/c++/15.2.0/bits/regex_executor.h:
 
@@ -6450,13 +6515,7 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 
 /usr/include/x86_64-linux-gnu/asm/unistd_64.h:
 
-/usr/include/x86_64-linux-gnu/bits/local_lim.h:
-
-/usr/include/x86_64-linux-gnu/bits/errno.h:
-
-/usr/include/linux/sched/types.h:
-
-/usr/include/x86_64-linux-gnu/bits/floatn-common.h:
+/usr/include/x86_64-linux-gnu/bits/flt-eval-method.h:
 
 /usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/atomic_word.h:
 
@@ -6464,22 +6523,4 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o:
 
 /usr/include/x86_64-linux-gnu/bits/dirent_ext.h:
 
-/usr/include/x86_64-linux-gnu/bits/flt-eval-method.h:
-
-/usr/include/c++/15.2.0/compare:
-
-/usr/include/glib-2.0/glib/goption.h:
-
-/usr/include/x86_64-linux-gnu/bits/fp-logb.h:
-
-/usr/include/x86_64-linux-gnu/bits/getopt_core.h:
-
-/usr/include/freetype2/ft2build.h:
-
-/usr/include/c++/15.2.0/bits/std_thread.h:
-
-/usr/include/x86_64-linux-gnu/bits/libm-simd-decl-stubs.h:
-
-/usr/include/x86_64-linux-gnu/bits/socket.h:
-
-/usr/include/x86_64-linux-gnu/bits/long-double.h:
+/usr/include/x86_64-linux-gnu/bits/errno.h:

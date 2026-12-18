@@ -16,13 +16,18 @@
 #include <epoxy/gl.h>
 
 #include <chrono>
+#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <fcntl.h>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -48,6 +53,7 @@ void printUsage(const char* argv0) {
         "  --no-audio              Disable SDL2 audio device\n"
         "  --audio-udp-port <port> Stream 48kHz 16-bit stereo PCM over UDP (for bin/ndi-bridge)\n"
         "  --pipe-raw-rgba         Write raw RGBA frames to stdout (for NDI bridge / FFmpeg)\n"
+        "  --backend <mode>        GPU backend: opengl | vulkan | auto (default: auto)\n"
         "  --screenshot-dir <dir>  Automated capture of key broadcast slides + performance stats\n"
         "\nKeyboard shortcuts:\n"
         "  N / Right / Space : Next slide       | P / Left : Previous slide\n"
@@ -87,6 +93,7 @@ int main(int argc, char** argv) {
     bool enableAudio = true;
     int audioUdpPort = 0;
     bool pipeRawRgba = false;
+    std::string backend = "auto";
     std::string apiUrl = "http://127.0.0.1:7070";
     std::string appDir = detectAppDir(argv[0]);
     std::string screenshotDir;
@@ -103,9 +110,17 @@ int main(int argc, char** argv) {
         else if (arg == "--no-audio") enableAudio = false;
         else if (arg == "--audio-udp-port" && i + 1 < argc) audioUdpPort = std::atoi(argv[++i]);
         else if (arg == "--pipe-raw-rgba") pipeRawRgba = true;
+        else if (arg == "--backend" && i + 1 < argc) backend = argv[++i];
         else if (arg == "--api-url" && i + 1 < argc) apiUrl = argv[++i];
         else if (arg == "--app-dir" && i + 1 < argc) appDir = argv[++i];
         else if (arg == "--screenshot-dir" && i + 1 < argc) screenshotDir = argv[++i];
+    }
+
+    // Select GPU driver backend BEFORE SDL_Init / GL context creation
+    if (backend == "vulkan" || backend == "zink") {
+        setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 1);
+    } else if (backend == "opengl" || backend == "radeonsi") {
+        unsetenv("MESA_LOADER_DRIVER_OVERRIDE");
     }
 
     std::srand(static_cast<unsigned>(std::time(nullptr)));
@@ -120,13 +135,17 @@ int main(int argc, char** argv) {
     cfg.load();
 
     if (pipeRawRgba) {
-        // Large stdout buffer minimizes syscall overhead when streaming 1080p RGBA at 30/60fps
-        std::setvbuf(stdout, nullptr, _IOFBF, 1 << 20);
+        // Enlarge kernel pipe buffer so downstream encoder stalls never block the render thread
+#ifdef F_SETPIPE_SZ
+        for (int sz : {16 * 1024 * 1024, 8 * 1024 * 1024, 4 * 1024 * 1024, 1 * 1024 * 1024}) {
+            if (fcntl(STDOUT_FILENO, F_SETPIPE_SZ, sz) >= 0) break;
+        }
+#endif
     }
 
-    std::fprintf(stderr, "[IntelliSTAR-GL] AppDir=%s | API=%s | City=%s (%.3f, %.3f) | Package=%d | %dx%d @ %dfps\n",
+    std::fprintf(stderr, "[IntelliSTAR-GL] AppDir=%s | API=%s | City=%s (%.3f, %.3f) | Package=%d | Backend=%s | %dx%d @ %dfps\n",
                  cfg.appDir.c_str(), cfg.apiBaseUrl.c_str(), cfg.mainCity.displayName.c_str(),
-                 cfg.mainCity.lat, cfg.mainCity.lon, cfg.appearance.graphicsPackage, width, height, targetFps);
+                 cfg.mainCity.lat, cfg.mainCity.lon, cfg.appearance.graphicsPackage, backend.c_str(), width, height, targetFps);
 
     // Initialize SDL2 Video (+ Audio if enabled)
     Uint32 sdlFlags = SDL_INIT_VIDEO | ((enableAudio && audioUdpPort == 0) ? SDL_INIT_AUDIO : 0);
@@ -195,6 +214,10 @@ int main(int argc, char** argv) {
     if (!textRenderer.init(cfg.webrootDir + "/fonts", cfg.appearance.is2027())) return 1;
 
     AssetManager assets(cfg.webrootDir);
+    if (!screenshotDir.empty()) {
+        // QA screenshot mode wants decoded APNG frames immediately
+        assets.setAsyncApng(false);
+    }
     // Preload alert & bulletin textures at startup so alert transitions never hitch the render loop
     assets.getTexture("images/Warning.png");
     assets.getTexture("images/Advisory.png");
@@ -240,15 +263,15 @@ int main(int argc, char** argv) {
         }
 
         const std::vector<std::pair<std::string, float>> targets = {
-            {"currentConditions", 1.0f},
-            {"localForecast",     1.0f},
-            {"quebecWeekAhead",   1.0f},
-            {"daypartForecast",   1.6f},
-            {"airQuality",        1.2f},
+            {"currentConditions", 1.2f},
+            {"localForecast",     1.8f},
+            {"quebecWeekAhead",   1.6f},
+            {"daypartForecast",   1.8f},
+            {"airQuality",        1.4f},
             {"localDoppler",      3.2f},
             {"carteVents",        2.5f},
             {"neigeAuSol",        2.5f},
-            {"environmentCanada", 1.0f}
+            {"environmentCanada", 1.4f}
         };
 
         auto benchStart = std::chrono::steady_clock::now();
@@ -258,18 +281,36 @@ int main(int argc, char** argv) {
             slides.jumpToSlideFunction(slideFn);
             auto t0 = std::chrono::steady_clock::now();
             auto prev = t0;
+            bool savedMidTrans = false;
+            bool savedAnimT1 = false;
+            float simSec = 0.0f;
             while (true) {
                 auto now = std::chrono::steady_clock::now();
-                float dt = std::chrono::duration<float>(now - prev).count();
+                float dt = std::clamp(std::chrono::duration<float>(now - prev).count(), 0.0f, 0.1f);
                 prev = now;
-                float el = std::chrono::duration<float>(now - t0).count();
+                simSec += dt;
                 slides.update(dt);
                 renderer.beginFrame();
                 slides.render(renderer, textRenderer, assets);
                 renderer.endFrame(true);
                 SDL_GL_SwapWindow(window);
                 totalFrames++;
-                if (el >= waitSec) break;
+                if (!savedMidTrans && simSec >= 0.30f && (slideFn == "localForecast" || slideFn == "localDoppler")) {
+                    std::string midPath = screenshotDir + "/" +
+                        (slideFn == "localForecast" ? "_transition_3d.png" : "_transition_zoom.png");
+                    renderer.saveScreenshotPng(midPath);
+                    std::fprintf(stderr, "[Screenshot] Saved %s\n", midPath.c_str());
+                    savedMidTrans = true;
+                    prev = std::chrono::steady_clock::now();
+                }
+                if (!savedAnimT1 && simSec >= 1.00f && slideFn == "localForecast") {
+                    std::string t1Path = screenshotDir + "/localForecast_t1.png";
+                    renderer.saveScreenshotPng(t1Path);
+                    std::fprintf(stderr, "[Screenshot] Saved %s\n", t1Path.c_str());
+                    savedAnimT1 = true;
+                    prev = std::chrono::steady_clock::now();
+                }
+                if (simSec >= waitSec) break;
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));
             }
             std::string outPath = screenshotDir + "/" + slideFn + ".png";
@@ -309,13 +350,65 @@ int main(int argc, char** argv) {
         auto pacingOrigin = Clock::now();
         uint64_t pacingFrames = 0;
         int fpsFrames = 0;
+        double accumRenderMs = 0.0;
         bool alertToggle = false;
-        std::vector<uint8_t> pipeRgba;
+        const float fixedCfrDt = 1.0f / static_cast<float>(targetFps);
+
+        // Async 3-slot pipe writer ring (decouples stdout write backpressure from GPU rendering)
+        struct PipeQueue {
+            std::mutex mu;
+            std::condition_variable cvFree;
+            std::condition_variable cvReady;
+            std::deque<std::vector<uint8_t>> freeBufs;
+            std::deque<std::vector<uint8_t>> readyBufs;
+            bool stop = false;
+        };
+        PipeQueue pipeQ;
+        std::thread pipeWriter;
+        if (pipeRawRgba) {
+            const size_t frameBytes = static_cast<size_t>(drawableW) * static_cast<size_t>(drawableH) * 4;
+            for (int i = 0; i < 3; ++i) {
+                pipeQ.freeBufs.emplace_back(frameBytes);
+            }
+            pipeWriter = std::thread([&]() {
+                while (true) {
+                    std::vector<uint8_t> buf;
+                    {
+                        std::unique_lock<std::mutex> lk(pipeQ.mu);
+                        pipeQ.cvReady.wait(lk, [&]() { return !pipeQ.readyBufs.empty() || pipeQ.stop; });
+                        if (pipeQ.readyBufs.empty() && pipeQ.stop) break;
+                        buf = std::move(pipeQ.readyBufs.front());
+                        pipeQ.readyBufs.pop_front();
+                    }
+                    const uint8_t* ptr = buf.data();
+                    size_t remaining = buf.size();
+                    while (remaining > 0 && !gQuitRequested) {
+                        ssize_t n = ::write(STDOUT_FILENO, ptr, remaining);
+                        if (n > 0) {
+                            ptr += n;
+                            remaining -= static_cast<size_t>(n);
+                        } else if (n < 0 && (errno == EINTR)) {
+                            continue;
+                        } else {
+                            gQuitRequested = 1;
+                            break;
+                        }
+                    }
+                    {
+                        std::lock_guard<std::mutex> lk(pipeQ.mu);
+                        pipeQ.freeBufs.push_back(std::move(buf));
+                    }
+                    pipeQ.cvFree.notify_one();
+                }
+            });
+        }
 
         while (!gQuitRequested) {
             auto frameStart = Clock::now();
-            float dt = std::chrono::duration<float>(frameStart - lastFrame).count();
+            float wallDt = std::chrono::duration<float>(frameStart - lastFrame).count();
             lastFrame = frameStart;
+            // Deterministic fixed-step CFR dt when piping rawvideo eliminates ticker/transition jitter!
+            float simDt = pipeRawRgba ? fixedCfrDt : wallDt;
 
             SDL_Event ev;
             while (SDL_PollEvent(&ev)) {
@@ -362,31 +455,52 @@ int main(int argc, char** argv) {
                 }
             }
 
-            slides.update(dt);
+            slides.update(simDt);
 
             renderer.beginFrame();
             slides.render(renderer, textRenderer, assets);
             renderer.endFrame(!pipeRawRgba, pipeRawRgba);
 
             if (pipeRawRgba) {
-                int rw = 0, rh = 0;
-                if (renderer.readbackRGBA(pipeRgba, rw, rh)) {
-                    if (std::fwrite(pipeRgba.data(), 1, pipeRgba.size(), stdout) != pipeRgba.size()) {
-                        gQuitRequested = 1;
+                std::vector<uint8_t> outBuf;
+                {
+                    std::unique_lock<std::mutex> lk(pipeQ.mu);
+                    pipeQ.cvFree.wait(lk, [&]() { return !pipeQ.freeBufs.empty() || gQuitRequested; });
+                    if (!pipeQ.freeBufs.empty()) {
+                        outBuf = std::move(pipeQ.freeBufs.front());
+                        pipeQ.freeBufs.pop_front();
                     }
-                    std::fflush(stdout);
+                }
+                if (!outBuf.empty()) {
+                    int rw = 0, rh = 0;
+                    if (renderer.readbackRGBAAsync(outBuf, rw, rh)) {
+                        {
+                            std::lock_guard<std::mutex> lk(pipeQ.mu);
+                            pipeQ.readyBufs.push_back(std::move(outBuf));
+                        }
+                        pipeQ.cvReady.notify_one();
+                    } else {
+                        // Warmup frame 0: return buffer immediately
+                        std::lock_guard<std::mutex> lk(pipeQ.mu);
+                        pipeQ.freeBufs.push_back(std::move(outBuf));
+                    }
                 }
             } else {
                 SDL_GL_SwapWindow(window);
             }
 
+            auto afterRender = Clock::now();
+            accumRenderMs += std::chrono::duration<double, std::milli>(afterRender - frameStart).count();
             fpsFrames++;
-            auto now = Clock::now();
-            if (std::chrono::duration<double>(now - fpsTimer).count() >= 5.0) {
-                double fps = fpsFrames / std::chrono::duration<double>(now - fpsTimer).count();
-                std::fprintf(stderr, "[IntelliSTAR-GL] %.1f FPS | Slide: %s\n", fps, slides.currentSlideName().c_str());
+            if (std::chrono::duration<double>(afterRender - fpsTimer).count() >= 5.0) {
+                double elapsed = std::chrono::duration<double>(afterRender - fpsTimer).count();
+                double fps = fpsFrames / elapsed;
+                double avgMs = accumRenderMs / std::max(1, fpsFrames);
+                std::fprintf(stderr, "[IntelliSTAR-GL] %.1f FPS (avg %.2f ms/frame) | Backend: %s | Slide: %s\n",
+                             fps, avgMs, backend.c_str(), slides.currentSlideName().c_str());
                 fpsFrames = 0;
-                fpsTimer = now;
+                accumRenderMs = 0.0;
+                fpsTimer = afterRender;
             }
 
             pacingFrames++;
@@ -398,6 +512,16 @@ int main(int argc, char** argv) {
                 pacingOrigin = afterFrame;
                 pacingFrames = 0;
             }
+        }
+
+        if (pipeWriter.joinable()) {
+            {
+                std::lock_guard<std::mutex> lk(pipeQ.mu);
+                pipeQ.stop = true;
+            }
+            pipeQ.cvReady.notify_all();
+            pipeQ.cvFree.notify_all();
+            pipeWriter.join();
         }
     }
 
