@@ -387,7 +387,7 @@ function createCppBackend(options, dependencies = {}) {
       '--height', String(options.encoding.height),
       '--fps', String(options.encoding.fps),
       '--backend', gpuBackend,
-      '--pipe-raw-rgba',
+      options.output === 'ndi' ? '--pipe-raw-uyvy' : '--pipe-raw-rgba',
       '--audio-udp-port', String(options.audioPort),
     ];
     if (!forecastAlreadyRunning) {
@@ -409,7 +409,7 @@ function createCppBackend(options, dependencies = {}) {
         '--width', String(options.encoding.width),
         '--height', String(options.encoding.height),
         '--fps', String(options.encoding.fps),
-        '--pixfmt', 'rgbx',
+        '--pixfmt', 'uyvy422',
         '--audio-port', String(options.audioPort),
       ];
       log(`Spawning NDI bridge "${options.ndiName}" (UDP audio :${options.audioPort}, direct kernel pipe)...`);

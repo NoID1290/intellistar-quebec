@@ -208,6 +208,28 @@ void main() {
 }
 )GLSL";
 
+// GPU BT.709 limited-range RGBA -> packed UYVY422 ([U, Y0, V, Y1]) converter
+const char* kUyvyFS = R"GLSL(
+#version 330 core
+uniform sampler2D uTex;
+uniform int uSrcWidth;
+out vec4 FragColor;
+void main() {
+    int x0 = int(gl_FragCoord.x) * 2;
+    int x1 = min(x0 + 1, uSrcWidth - 1);
+    int y  = int(gl_FragCoord.y);
+    vec3 p0 = texelFetch(uTex, ivec2(x0, y), 0).rgb;
+    vec3 p1 = texelFetch(uTex, ivec2(x1, y), 0).rgb;
+    // BT.709 studio-swing (limited range 16..235 / 16..240)
+    float y0 = 16.0 / 255.0 + dot(p0, vec3(0.182586, 0.614231, 0.062007));
+    float y1 = 16.0 / 255.0 + dot(p1, vec3(0.182586, 0.614231, 0.062007));
+    vec3 avg = 0.5 * (p0 + p1);
+    float u  = 128.0 / 255.0 + dot(avg, vec3(-0.100644, -0.338572, 0.439216));
+    float v  = 128.0 / 255.0 + dot(avg, vec3(0.439216, -0.398942, -0.040274));
+    FragColor = clamp(vec4(u, y0, v, y1), 0.0, 1.0);
+}
+)GLSL";
+
 // Broadcast 2026 Sapphire Glass Overlay Shader:
 // Single-pass Fresnel top bevel, diagonal satin specular sweep, breathing perimeter glow,
 // and traveling perimeter corner glint (all clipped cleanly to exact rounded box SDF).
@@ -1366,6 +1388,7 @@ bool GLRenderer::createShaders() {
     progRadial_ = compileProgram(kQuadVS, kRadialFS);
     progColor_ = compileProgram(kColorVS, kColorFS);
     progBlit_ = compileProgram(kBlitVS, kBlitFS);
+    progUyvy_ = compileProgram(kBlitVS, kUyvyFS);
     progGlass_ = compileProgram(kQuadVS, kGlassFS);
     progShadow_ = compileProgram(kQuadVS, kShadowFS);
     progBackdrop_ = compileProgram(kQuadVS, kBackdropFS);
@@ -1387,7 +1410,7 @@ bool GLRenderer::createShaders() {
     progTransition_ = compileProgram(kQuadVS, kTransitionFS);
     prog3DTransition_ = compileProgram(k3DTransitionVS, k3DTransitionFS);
 
-    bool ok = progTex_ && progGlyph_ && progGlyphBatch_ && progRounded_ && progRadial_ && progColor_ && progBlit_ &&
+    bool ok = progTex_ && progGlyph_ && progGlyphBatch_ && progRounded_ && progRadial_ && progColor_ && progBlit_ && progUyvy_ &&
            progGlass_ && progShadow_ && progBackdrop_ && progVignette_ &&
            progHorizonBg_ && prog3DMesh_ && prog3DParticle_ && progKawaseBlur_ &&
            progBloomExtract_ && progBloomComposite_ && progHorizonGlass_ && progHorizonInset_ &&
@@ -1426,6 +1449,8 @@ bool GLRenderer::createShaders() {
         u_.colLogical = glGetUniformLocation(progColor_, "uLogicalSize");
         u_.blitTex = glGetUniformLocation(progBlit_, "uTex");
         u_.blitFlipY = glGetUniformLocation(progBlit_, "uFlipY");
+        u_.uyvyTex = glGetUniformLocation(progUyvy_, "uTex");
+        u_.uyvySrcWidth = glGetUniformLocation(progUyvy_, "uSrcWidth");
         u_.shLogical = glGetUniformLocation(progShadow_, "uLogicalSize");
         u_.shRect = glGetUniformLocation(progShadow_, "uRect");
         u_.shUV = glGetUniformLocation(progShadow_, "uUV");
@@ -1811,6 +1836,25 @@ bool GLRenderer::createOutFBO(int w, int h) {
     return status == GL_FRAMEBUFFER_COMPLETE;
 }
 
+bool GLRenderer::createUyvyFBO(int w, int h) {
+    if (uyvyFbo_) { glDeleteFramebuffers(1, &uyvyFbo_); uyvyFbo_ = 0; }
+    if (uyvyFboTex_) { glDeleteTextures(1, &uyvyFboTex_); uyvyFboTex_ = 0; }
+    int halfW = std::max(1, w / 2);
+    glGenFramebuffers(1, &uyvyFbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, uyvyFbo_);
+    glGenTextures(1, &uyvyFboTex_);
+    glBindTexture(GL_TEXTURE_2D, uyvyFboTex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, halfW, std::max(1, h), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, uyvyFboTex_, 0);
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    return status == GL_FRAMEBUFFER_COMPLETE;
+}
+
 bool GLRenderer::init(int outputW, int outputH) {
     outW_ = std::max(1, outputW);
     outH_ = std::max(1, outputH);
@@ -1820,6 +1864,7 @@ bool GLRenderer::init(int outputW, int outputH) {
     if (!createSlideFBOs()) return false;
     if (!createBlurFBOs()) return false;
     if (!createOutFBO(outW_, outH_)) return false;
+    if (!createUyvyFBO(outW_, outH_)) return false;
     createHorizon3DGeometry();
     activeTargetFbo_ = fbo_;
 
@@ -1879,6 +1924,7 @@ void GLRenderer::shutdown() {
     delProg(progRadial_);
     delProg(progColor_);
     delProg(progBlit_);
+    delProg(progUyvy_);
     delProg(progGlass_);
     delProg(progShadow_);
     delProg(progBackdrop_);
@@ -1923,15 +1969,17 @@ void GLRenderer::shutdown() {
     }
     if (outFbo_) { glDeleteFramebuffers(1, &outFbo_); outFbo_ = 0; }
     if (outFboTex_) { glDeleteTextures(1, &outFboTex_); outFboTex_ = 0; }
+    if (uyvyFbo_) { glDeleteFramebuffers(1, &uyvyFbo_); uyvyFbo_ = 0; }
+    if (uyvyFboTex_) { glDeleteTextures(1, &uyvyFboTex_); uyvyFboTex_ = 0; }
 }
 
 void GLRenderer::destroyPBOs() {
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < kPboSlots; ++i) {
         if (pbo_[i]) { glDeleteBuffers(1, &pbo_[i]); pbo_[i] = 0; }
     }
     pboSize_ = 0;
-    pboIdx_ = 0;
-    pboPrimed_ = false;
+    pboWriteIdx_ = 0;
+    pboFilled_ = 0;
 }
 
 void GLRenderer::resize(int outputW, int outputH) {
@@ -1942,6 +1990,7 @@ void GLRenderer::resize(int outputW, int outputH) {
         outH_ = nh;
         destroyPBOs();
         createOutFBO(outW_, outH_);
+        createUyvyFBO(outW_, outH_);
     }
 }
 
@@ -2109,10 +2158,10 @@ void GLRenderer::endFrame(bool blitToScreen, bool flipForReadback) {
     glUseProgram(progBlit_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, fboColorTex_);
-    glUniform1i(glGetUniformLocation(progBlit_, "uTex"), 0);
+    glUniform1i(u_.blitTex, 0);
     bool doFlip = flipForReadback && !blitToScreen;
     lastOutputFlipped_ = doFlip;
-    glUniform1i(glGetUniformLocation(progBlit_, "uFlipY"), doFlip ? 1 : 0);
+    glUniform1i(u_.blitFlipY, doFlip ? 1 : 0);
     glBindVertexArray(quadVao_);
     glDrawArrays(GL_TRIANGLES, 0, 6);
     glBindVertexArray(0);
@@ -2151,14 +2200,12 @@ bool GLRenderer::readbackRGBA(std::vector<uint8_t>& outRgba, int& outW, int& out
     return true;
 }
 
-bool GLRenderer::readbackRGBAAsync(std::vector<uint8_t>& outRgba, int& outW, int& outH) {
-    outW = outW_;
-    outH = outH_;
-    const size_t needSize = static_cast<size_t>(outW) * static_cast<size_t>(outH) * 4;
+bool GLRenderer::readbackFboAsync(GLuint fbo, int readW, int readH, std::vector<uint8_t>& outBuf) {
+    const size_t needSize = static_cast<size_t>(readW) * static_cast<size_t>(readH) * 4;
     if (!pbo_[0] || pboSize_ != needSize) {
         destroyPBOs();
-        glGenBuffers(2, pbo_);
-        for (int i = 0; i < 2; ++i) {
+        glGenBuffers(kPboSlots, pbo_);
+        for (int i = 0; i < kPboSlots; ++i) {
             glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo_[i]);
             glBufferData(GL_PIXEL_PACK_BUFFER, needSize, nullptr, GL_STREAM_READ);
         }
@@ -2166,21 +2213,23 @@ bool GLRenderer::readbackRGBAAsync(std::vector<uint8_t>& outRgba, int& outW, int
         pboSize_ = needSize;
     }
 
-    // 1. Trigger non-blocking async GPU DMA readback of current outFbo_ into pbo_[pboIdx_]
-    glBindFramebuffer(GL_FRAMEBUFFER, outFbo_);
+    // 1. Trigger async GPU DMA readback into pbo_[pboWriteIdx_] and FLUSH immediately
+    //    so Mesa submits work to RDNA before the main thread sleeps (prevents alternating stalls).
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo_[pboIdx_]);
-    glReadPixels(0, 0, outW, outH, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo_[pboWriteIdx_]);
+    glReadPixels(0, 0, readW, readH, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glFlush();
 
-    // 2. Simultaneously map & copy previous frame (already completed by GPU DMA!)
+    // 2. Map the oldest slot (submitted 2 frames / ~33ms ago at 60fps — already completed by GPU DMA)
     bool gotFrame = false;
-    if (pboPrimed_) {
-        const int prevIdx = 1 - pboIdx_;
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo_[prevIdx]);
+    if (pboFilled_ >= kPboSlots - 1) {
+        const int readIdx = (pboWriteIdx_ + 1) % kPboSlots;
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo_[readIdx]);
         void* ptr = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, needSize, GL_MAP_READ_BIT);
         if (ptr) {
-            if (outRgba.size() != needSize) outRgba.resize(needSize);
-            std::memcpy(outRgba.data(), ptr, needSize);
+            if (outBuf.size() != needSize) outBuf.resize(needSize);
+            std::memcpy(outBuf.data(), ptr, needSize);
             glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
             gotFrame = true;
         }
@@ -2188,9 +2237,35 @@ bool GLRenderer::readbackRGBAAsync(std::vector<uint8_t>& outRgba, int& outW, int
 
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    pboPrimed_ = true;
-    pboIdx_ ^= 1;
+    pboWriteIdx_ = (pboWriteIdx_ + 1) % kPboSlots;
+    pboFilled_ = std::min(pboFilled_ + 1, kPboSlots);
     return gotFrame;
+}
+
+bool GLRenderer::readbackRGBAAsync(std::vector<uint8_t>& outRgba, int& outW, int& outH) {
+    outW = outW_;
+    outH = outH_;
+    return readbackFboAsync(outFbo_, outW_, outH_, outRgba);
+}
+
+bool GLRenderer::readbackUYVYAsync(std::vector<uint8_t>& outUyvy, int& outW, int& outH) {
+    outW = outW_;
+    outH = outH_;
+    const int halfW = std::max(1, outW_ / 2);
+    glBindFramebuffer(GL_FRAMEBUFFER, uyvyFbo_);
+    glViewport(0, 0, halfW, outH_);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+    glUseProgram(progUyvy_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, outFboTex_);
+    glUniform1i(u_.uyvyTex, 0);
+    glUniform1i(u_.uyvySrcWidth, outW_);
+    glBindVertexArray(quadVao_);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindVertexArray(0);
+    glEnable(GL_BLEND);
+    return readbackFboAsync(uyvyFbo_, halfW, outH_, outUyvy);
 }
 
 bool GLRenderer::saveScreenshotPng(const std::string& path) {

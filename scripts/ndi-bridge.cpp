@@ -793,6 +793,16 @@ int main(int argc, char* argv[]) {
               << width << "x" << height << " @ " << fps << "fps, "
               << pixfmt << ", audio UDP :" << audio_port << ")...\n" << std::flush;
 
+    // Enlarge stdin receive buffer for both Node.js UNIX socketpairs and real OS pipes
+    for (int sz : {4 * 1024 * 1024, 2 * 1024 * 1024, 1 * 1024 * 1024}) {
+        if (setsockopt(STDIN_FILENO, SOL_SOCKET, SO_RCVBUF, &sz, sizeof(sz)) == 0) break;
+    }
+#ifdef F_SETPIPE_SZ
+    for (int sz : {16 * 1024 * 1024, 8 * 1024 * 1024, 4 * 1024 * 1024, 1 * 1024 * 1024}) {
+        if (fcntl(STDIN_FILENO, F_SETPIPE_SZ, sz) >= 0) break;
+    }
+#endif
+
     g_sender_epoch_ns.store(std::chrono::duration_cast<std::chrono::nanoseconds>(SteadyClock::now().time_since_epoch()).count(), std::memory_order_relaxed);
 
     std::atomic<long long> audio_packets_counter(0);
@@ -819,6 +829,11 @@ int main(int argc, char* argv[]) {
     int cur_buf = 0;
     long long video_frames = 0;
     auto last_log = SteadyClock::now();
+    SteadyClock::time_point last_frame_time{};
+    bool has_last_frame_time = false;
+    double max_dt_ms = 0.0;
+    long long late_frames = 0;
+    const double late_threshold_ms = 1350.0 / std::max(1, fps);
     long long last_v = 0;
     long long last_a = 0;
 
@@ -852,17 +867,29 @@ int main(int argc, char* argv[]) {
             video_frames++;
 
             auto now = SteadyClock::now();
+            if (has_last_frame_time) {
+                double frame_dt_ms = std::chrono::duration<double, std::milli>(now - last_frame_time).count();
+                if (frame_dt_ms > max_dt_ms) max_dt_ms = frame_dt_ms;
+                if (frame_dt_ms > late_threshold_ms) late_frames++;
+            }
+            last_frame_time = now;
+            has_last_frame_time = true;
+
             if ((now - last_log) >= std::chrono::seconds(60)) {
                 double dt = std::chrono::duration<double>(now - last_log).count();
                 long long cur_a = audio_packets_counter.load();
                 double vfps = static_cast<double>(video_frames - last_v) / dt;
                 double apkt = static_cast<double>(cur_a - last_a) / dt;
                 std::cerr << std::fixed << std::setprecision(2)
-                          << "[NDI-Bridge] Sender stats: video=" << vfps << "fps | audio=" << apkt << "pkts/s\n"
+                          << "[NDI-Bridge] Sender stats: video=" << vfps << "fps | audio=" << apkt
+                          << "pkts/s | max_dt=" << std::setprecision(1) << max_dt_ms
+                          << "ms, late=" << late_frames << "\n"
                           << std::flush;
                 last_log = now;
                 last_v = video_frames;
                 last_a = cur_a;
+                max_dt_ms = 0.0;
+                late_frames = 0;
             }
         }
     }

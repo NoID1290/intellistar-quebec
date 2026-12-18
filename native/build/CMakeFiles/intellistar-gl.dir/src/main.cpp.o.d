@@ -514,4 +514,13 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: \
  /usr/include/c++/15.2.0/filesystem /usr/include/c++/15.2.0/bits/fs_fwd.h \
  /usr/include/c++/15.2.0/bits/fs_path.h /usr/include/c++/15.2.0/codecvt \
  /usr/include/c++/15.2.0/bits/fs_dir.h \
- /usr/include/c++/15.2.0/bits/fs_ops.h
+ /usr/include/c++/15.2.0/bits/fs_ops.h \
+ /usr/include/x86_64-linux-gnu/sys/socket.h \
+ /usr/include/x86_64-linux-gnu/bits/socket.h \
+ /usr/include/x86_64-linux-gnu/bits/socket_type.h \
+ /usr/include/x86_64-linux-gnu/bits/sockaddr.h \
+ /usr/include/x86_64-linux-gnu/asm/socket.h \
+ /usr/include/asm-generic/socket.h \
+ /usr/include/x86_64-linux-gnu/asm/sockios.h \
+ /usr/include/asm-generic/sockios.h \
+ /usr/include/x86_64-linux-gnu/bits/types/struct_osockaddr.h

@@ -1,11 +1,13 @@
 {
-  "preset": "1080p-30fps",
+  "preset": "1080p-60fps",
   "resolution": "1080p",
   "label": "1080p Full HD (1920x1080)",
   "width": 1920,
   "height": 1080,
-  "fps": 30,
-  "bitrateKbps": 8000,
-  "bitrate": "8000k",
-  "updatedAt": "2026-12-18T20:24:51.716Z"
+  "fps": 60,
+  "bitrateKbps": 10000,
+  "bitrate": "10000k",
+  "gpuBackend": "opengl",
+  "updatedAt": "2026-12-18T20:42:45.711Z",
+  "interpolation": false
 }

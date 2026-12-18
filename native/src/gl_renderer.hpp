@@ -67,8 +67,9 @@ public:
 
     // Optional readback of final stretched RGBA frame (for screenshots or FFmpeg piping)
     bool readbackRGBA(std::vector<uint8_t>& outRgba, int& outW, int& outH);
-    // Non-blocking double-buffered PBO readback (returns false on warmup frame 0)
+    // Non-blocking 3-slot PBO readback (returns false during warmup frames 0-1)
     bool readbackRGBAAsync(std::vector<uint8_t>& outRgba, int& outW, int& outH);
+    bool readbackUYVYAsync(std::vector<uint8_t>& outUyvy, int& outW, int& outH);
     bool saveScreenshotPng(const std::string& path);
 
     // Clipping (logical 1620x1080 coordinates)
@@ -186,6 +187,11 @@ private:
     GLuint outFboTex_ = 0;
     bool createOutFBO(int w, int h);
 
+    // Half-width GPU BT.709 packed UYVY422 conversion FBO ((outW_/2) x outH_ RGBA8 -> [U, Y0, V, Y1])
+    GLuint uyvyFbo_ = 0;
+    GLuint uyvyFboTex_ = 0;
+    bool createUyvyFBO(int w, int h);
+
     // Shaders
     GLuint progTex_ = 0;
     GLuint progGlyph_ = 0;
@@ -194,6 +200,7 @@ private:
     GLuint progRadial_ = 0;
     GLuint progColor_ = 0;
     GLuint progBlit_ = 0;
+    GLuint progUyvy_ = 0;
     GLuint progGlass_ = 0;
     GLuint progShadow_ = 0;
     GLuint progBackdrop_ = 0;
@@ -224,6 +231,7 @@ private:
         GLint radLogical = -1, radRect = -1, radUV = -1, radInner = -1, radOuter = -1;
         GLint colLogical = -1;
         GLint blitTex = -1, blitFlipY = -1;
+        GLint uyvyTex = -1, uyvySrcWidth = -1;
         GLint shLogical = -1, shRect = -1, shUV = -1, shSize = -1, shBoxSize = -1, shRadius = -1, shSpread = -1, shAlpha = -1;
         GLint vigLogical = -1, vigRect = -1, vigUV = -1, vigStrength = -1;
         GLint hbLogical = -1, hbRect = -1, hbUV = -1, hbTime = -1, hbMood = -1, hbAlpha = -1;
@@ -234,12 +242,14 @@ private:
         GLint ldlLogical = -1, ldlRect = -1, ldlUV = -1, ldlSize = -1, ldlTime = -1, ldlProg = -1, ldlSevere = -1, ldlMidLine = -1, ldlBlurTex = -1;
     } u_;
 
-    // Double-buffered async PBO readback for zero-stall piping
-    GLuint pbo_[2] = {0, 0};
+    // Triple-buffered async PBO readback (2-frame pipeline eliminates DRM_IOCTL_SYNCOBJ_WAIT stalls)
+    static constexpr int kPboSlots = 3;
+    GLuint pbo_[kPboSlots] = {0, 0, 0};
     size_t pboSize_ = 0;
-    int pboIdx_ = 0;
-    bool pboPrimed_ = false;
+    int pboWriteIdx_ = 0;
+    int pboFilled_ = 0;
     void destroyPBOs();
+    bool readbackFboAsync(GLuint fbo, int readW, int readH, std::vector<uint8_t>& outBuf);
 
     bool lastOutputFlipped_ = false;
 

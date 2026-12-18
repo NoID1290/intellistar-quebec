@@ -549,21 +549,77 @@ std::shared_ptr<AssetManager::AnimAsset> AssetManager::loadAnimatedAsset(const s
                 asset->height = static_cast<int>(info.canvas_height);
                 const size_t frameBytes = static_cast<size_t>(asset->width) * asset->height * 4;
                 // Cap frames decoded to 72 to keep memory tiny even on 60fps icons
-                int maxFrames = 72;
-                int lastTs = 0;
-                while (WebPAnimDecoderHasMoreFrames(dec) && static_cast<int>(asset->frames.size()) < maxFrames) {
+                constexpr int maxFrames = 72;
+                if (asyncApng_ && info.frame_count > 1) {
+                    // Decode only frame 0 on the render thread (<1ms); decode full animation off-thread
                     uint8_t* buf = nullptr;
                     int ts = 0;
-                    if (!WebPAnimDecoderGetNext(dec, &buf, &ts) || !buf) break;
-                    AnimAsset::Frame f;
-                    f.endTimestampMs = std::max(ts, lastTs + 16);
-                    lastTs = f.endTimestampMs;
-                    f.rgba.assign(buf, buf + frameBytes);
-                    asset->frames.push_back(std::move(f));
+                    if (WebPAnimDecoderHasMoreFrames(dec) && WebPAnimDecoderGetNext(dec, &buf, &ts) && buf) {
+                        AnimAsset::Frame f0;
+                        f0.endTimestampMs = std::max(ts, 16);
+                        f0.rgba.assign(buf, buf + frameBytes);
+                        asset->frames.push_back(std::move(f0));
+                        asset->totalDurationMs = 1000;
+                        spawnedAsyncApng = true;
+                    }
+                    WebPAnimDecoderDelete(dec);
+                    dec = nullptr;
+                    if (spawnedAsyncApng) {
+                        auto rawPtr = std::make_shared<std::vector<uint8_t>>(std::move(raw));
+                        std::lock_guard<std::mutex> lk(bgMu_);
+                        bgThreads_.emplace_back([this, asset, rawPtr]() {
+                            if (!alive_.load(std::memory_order_acquire)) return;
+                            WebPData bgData{rawPtr->data(), rawPtr->size()};
+                            WebPAnimDecoderOptions bgOpts;
+                            WebPAnimDecoderOptionsInit(&bgOpts);
+                            bgOpts.color_mode = MODE_RGBA;
+                            WebPAnimDecoder* bgDec = WebPAnimDecoderNew(&bgData, &bgOpts);
+                            if (!bgDec) return;
+                            WebPAnimInfo bgInfo;
+                            std::vector<AnimAsset::Frame> decodedFrames;
+                            int lastTs = 0;
+                            if (WebPAnimDecoderGetInfo(bgDec, &bgInfo) &&
+                                static_cast<int>(bgInfo.canvas_width) == asset->width &&
+                                static_cast<int>(bgInfo.canvas_height) == asset->height) {
+                                const size_t fb = static_cast<size_t>(asset->width) * asset->height * 4;
+                                while (alive_.load(std::memory_order_acquire) &&
+                                       WebPAnimDecoderHasMoreFrames(bgDec) &&
+                                       static_cast<int>(decodedFrames.size()) < maxFrames) {
+                                    uint8_t* fbuf = nullptr;
+                                    int fts = 0;
+                                    if (!WebPAnimDecoderGetNext(bgDec, &fbuf, &fts) || !fbuf) break;
+                                    AnimAsset::Frame f;
+                                    f.endTimestampMs = std::max(fts, lastTs + 16);
+                                    lastTs = f.endTimestampMs;
+                                    f.rgba.assign(fbuf, fbuf + fb);
+                                    decodedFrames.push_back(std::move(f));
+                                }
+                            }
+                            WebPAnimDecoderDelete(bgDec);
+                            if (alive_.load(std::memory_order_acquire) && !decodedFrames.empty()) {
+                                std::lock_guard<std::mutex> alk(asset->mu);
+                                asset->frames = std::move(decodedFrames);
+                                asset->totalDurationMs = std::max(1, lastTs);
+                                asset->lastUploadedFrame = -1;
+                            }
+                        });
+                    }
+                } else {
+                    int lastTs = 0;
+                    while (WebPAnimDecoderHasMoreFrames(dec) && static_cast<int>(asset->frames.size()) < maxFrames) {
+                        uint8_t* buf = nullptr;
+                        int ts = 0;
+                        if (!WebPAnimDecoderGetNext(dec, &buf, &ts) || !buf) break;
+                        AnimAsset::Frame f;
+                        f.endTimestampMs = std::max(ts, lastTs + 16);
+                        lastTs = f.endTimestampMs;
+                        f.rgba.assign(buf, buf + frameBytes);
+                        asset->frames.push_back(std::move(f));
+                    }
+                    asset->totalDurationMs = std::max(1, lastTs);
                 }
-                asset->totalDurationMs = std::max(1, lastTs);
             }
-            WebPAnimDecoderDelete(dec);
+            if (dec) WebPAnimDecoderDelete(dec);
         }
     } else if (raw.size() >= 8 && png_sig_cmp(raw.data(), 0, 8) == 0) {
         // Animated PNG (APNG) — decode frame 0 immediately (<1ms) and remaining frames off-thread
