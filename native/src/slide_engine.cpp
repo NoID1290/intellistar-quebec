@@ -2475,16 +2475,17 @@ void SlideEngine::renderBlueLDL(GLRenderer& r, TextRenderer& tr, AssetManager& a
         }
     };
 
-    std::string wStr = (disp.windSpeed == 0 || disp.windDir == "Calme")
-        ? "Calme" : (disp.windDir + " " + std::to_string(disp.windSpeed) + (metric ? " km/h" : " mph"));
-    if (disp.gusts > disp.windSpeed && disp.gusts > 0) {
+    std::string wStr = !disp.valid ? "--"
+        : (disp.windSpeed == 0 || disp.windDir == "Calme")
+            ? "Calme" : (disp.windDir + " " + std::to_string(disp.windSpeed) + (metric ? " km/h" : " mph"));
+    if (disp.valid && disp.gusts > disp.windSpeed && disp.gusts > 0) {
         wStr += " RAF. " + std::to_string(disp.gusts);
     }
 
-    MetricCell feels{TextRenderer::toUpperFr(disp.feelsType), std::to_string(disp.feelsLike) + "°", horizon ? 1.35f : 1.0f};
-    MetricCell pressure{"PRESSION", disp.pressure + (metric ? " kPa" : " inHg"), 1.35f};
+    MetricCell feels{TextRenderer::toUpperFr(disp.feelsType), disp.valid ? (std::to_string(disp.feelsLike) + "°") : "--", horizon ? 1.35f : 1.0f};
+    MetricCell pressure{"PRESSION", disp.valid ? (disp.pressure + (metric ? " kPa" : " inHg")) : "--", 1.35f};
     MetricCell wind{"VENT", wStr, 1.65f};
-    MetricCell humidity{"HUMIDITÉ", std::to_string(disp.humidity) + "%", 1.0f};
+    MetricCell humidity{"HUMIDITÉ", disp.valid ? (std::to_string(disp.humidity) + "%") : "--", 1.0f};
     std::vector<MetricCell> row1 = {
         horizon ? wind : feels, horizon ? humidity : wind, horizon ? pressure : humidity
     };
@@ -2492,10 +2493,10 @@ void SlideEngine::renderBlueLDL(GLRenderer& r, TextRenderer& tr, AssetManager& a
     // Row 2 (y = 1012..1068)
     std::vector<MetricCell> row2 = {
         horizon ? feels : pressure,
-        {"PND.ROSÉE", std::to_string(disp.dewpoint) + "°", 0.90f},
-        {"VISIBILITÉ", disp.visibility + (metric ? " KM" : " MI"), 1.05f}
+        {"PND.ROSÉE", disp.valid ? (std::to_string(disp.dewpoint) + "°") : "--", 0.90f},
+        {"VISIBILITÉ", disp.valid ? (disp.visibility + (metric ? " KM" : " MI")) : "--", 1.05f}
     };
-    if (disp.hasHighLow) {
+    if (disp.valid && disp.hasHighLow) {
         row2.push_back({"MAX/MIN", std::to_string(disp.high) + "° / " + std::to_string(disp.low) + "°", 1.10f});
     }
     drawMetricRow(956.0f, 56.0f, row1);

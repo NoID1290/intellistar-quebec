@@ -57,6 +57,7 @@ void printUsage(const char* argv0) {
         "  --pipe-raw-uyvy         Write GPU BT.709 UYVY422 frames to stdout (for NDI bridge, 2x less IPC)\n"
         "  --backend <mode>        GPU backend: opengl | vulkan | auto (default: auto)\n"
         "  --screenshot-dir <dir>  Automated capture of key broadcast slides + performance stats\n"
+        "  --test-weather          Fetch weather once synchronously, print diagnostics, and exit\n"
         "\nKeyboard shortcuts:\n"
         "  N / Right / Space : Next slide       | P / Left : Previous slide\n"
         "  R                 : Refresh weather  | A        : Toggle Québec En Alerte test\n"
@@ -100,6 +101,7 @@ int main(int argc, char** argv) {
     std::string apiUrl = "http://127.0.0.1:7070";
     std::string appDir = detectAppDir(argv[0]);
     std::string screenshotDir;
+    bool testWeather = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -118,6 +120,7 @@ int main(int argc, char** argv) {
         else if (arg == "--api-url" && i + 1 < argc) apiUrl = argv[++i];
         else if (arg == "--app-dir" && i + 1 < argc) appDir = argv[++i];
         else if (arg == "--screenshot-dir" && i + 1 < argc) screenshotDir = argv[++i];
+        else if (arg == "--test-weather") testWeather = true;
     }
 
     // Select GPU driver backend BEFORE SDL_Init / GL context creation
@@ -137,6 +140,83 @@ int main(int argc, char** argv) {
     cfg.dataDir = appDir + "/native/data";
     cfg.apiBaseUrl = apiUrl;
     cfg.load();
+
+    if (testWeather) {
+        WeatherService ws(cfg);
+        ws.loadTables(cfg.dataDir);
+        auto t0 = std::chrono::steady_clock::now();
+        ws.fetchOnceSync();
+        double elapsedSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        WeatherSnapshot snap = ws.snapshot();
+
+        auto countValid = [](const std::vector<CityObsSummary>& list) {
+            size_t ok = 0;
+            for (const auto& c : list) if (c.valid) ok++;
+            return ok;
+        };
+        size_t mapValid = 0;
+        for (const auto& m : snap.mapCities) if (m.valid) mapValid++;
+        size_t weekValid = 0;
+        for (const auto& w : snap.quebecWeekAhead) if (!w.days.empty()) weekValid++;
+
+        std::printf("=== Weather Fetch Test (%.2fs) ===\n", elapsedSec);
+        std::printf("mainCity: %s | valid=%d | temp=%d | cond=%s | wind=%s | hum=%d%% | pres=%s | dew=%d | vis=%s\n",
+                    snap.current.cityName.c_str(), snap.current.hasTemp ? 1 : 0, snap.current.temp,
+                    snap.current.condition.c_str(), snap.current.wind.c_str(),
+                    snap.current.humidity, snap.current.pressure.c_str(),
+                    snap.current.dewpoint, snap.current.visibility.c_str());
+        std::printf("eightCities:       %zu/%zu\n", countValid(snap.eightCities), snap.eightCities.size());
+        std::printf("quebecCities:      %zu/%zu\n", countValid(snap.quebecCities), snap.quebecCities.size());
+        std::printf("regionalForecasts: %zu/%zu\n", countValid(snap.regionalForecasts), snap.regionalForecasts.size());
+        std::printf("canadaCities:      %zu/%zu\n", countValid(snap.canadaCities), snap.canadaCities.size());
+        std::printf("resortCities:      %zu/%zu\n", countValid(snap.resortCities), snap.resortCities.size());
+        std::printf("mapCities:         %zu/%zu\n", mapValid, snap.mapCities.size());
+        std::printf("quebecWeekAhead:   %zu/8\n", weekValid);
+        std::printf("localForecast:     %zu periods\n", snap.localForecast.size());
+        std::printf("dayparts:          %zu slots\n", snap.dayparts.size());
+        std::printf("mainWeekAhead:     %zu days\n", snap.mainWeekAhead.size());
+        std::printf("almanac:           yH=%s yL=%s sr=%s ss=%s\n",
+                    snap.almanac.yesterdayHigh.c_str(), snap.almanac.yesterdayLow.c_str(),
+                    snap.almanac.sunrise1.c_str(), snap.almanac.sunset1.c_str());
+        std::printf("airQuality:        %s (idx=%d, raw=%.1f)\n",
+                    snap.airQuality.categoryName.c_str(), snap.airQuality.categoryIndex, snap.airQuality.rawAqhi);
+        std::printf("activeAlerts:      %zu\n", snap.activeAlerts.size());
+        std::printf("circulationItems:  %zu (ok=%d)\n", snap.circulationItems.size(), snap.circulationFetchedOk ? 1 : 0);
+
+        auto printCity = [&](const std::string& label, const std::vector<CityObsSummary>& list, const std::string& target) {
+            for (const auto& c : list) {
+                if (c.displayName == target) {
+                    std::printf("  [%s] %s: valid=%d temp=%d H=%d L=%d hasHL=%d cond='%s' wind=%s/%d hum=%d%% pres=%s dew=%d vis=%s\n",
+                                label.c_str(), c.displayName.c_str(), c.valid ? 1 : 0, c.temp, c.high, c.low,
+                                c.hasHighLow ? 1 : 0, c.condition.c_str(), c.windDir.c_str(), c.windSpeed,
+                                c.humidity, c.pressure.c_str(), c.dewpoint, c.visibility.c_str());
+                    return;
+                }
+            }
+            std::printf("  [%s] %s: NOT FOUND\n", label.c_str(), target.c_str());
+        };
+        printCity("eight", snap.eightCities, "Longueuil");
+        printCity("qc", snap.quebecCities, "Shawinigan");
+        printCity("qc", snap.quebecCities, "Saint-Hyacinthe");
+        printCity("qc", snap.quebecCities, "Val-d'Or");
+        printCity("qc", snap.quebecCities, "Baie-Comeau");
+        printCity("qc", snap.quebecCities, "Gaspé");
+        printCity("qc", snap.quebecCities, "Chibougamau");
+
+        bool allOk = snap.current.hasTemp &&
+                     countValid(snap.eightCities) == snap.eightCities.size() &&
+                     countValid(snap.quebecCities) == snap.quebecCities.size() &&
+                     countValid(snap.regionalForecasts) == snap.regionalForecasts.size() &&
+                     countValid(snap.canadaCities) == snap.canadaCities.size() &&
+                     countValid(snap.resortCities) == snap.resortCities.size() &&
+                     mapValid == snap.mapCities.size() &&
+                     weekValid == 8 &&
+                     !snap.localForecast.empty() &&
+                     !snap.dayparts.empty() &&
+                     !snap.mainWeekAhead.empty();
+        HttpClient::globalCleanup();
+        return allOk ? 0 : 1;
+    }
 
     const bool pipeRaw = pipeRawRgba || pipeRawUyvy;
 

@@ -867,6 +867,7 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/bits/unique_lock.h \
   /usr/include/c++/15.2.0/bits/unique_ptr.h \
   /usr/include/c++/15.2.0/bits/unordered_map.h \
+  /usr/include/c++/15.2.0/bits/unordered_set.h \
   /usr/include/c++/15.2.0/bits/uses_allocator.h \
   /usr/include/c++/15.2.0/bits/uses_allocator_args.h \
   /usr/include/c++/15.2.0/bits/utility.h \
@@ -959,6 +960,7 @@ CMakeFiles/intellistar-gl.dir/src/audio_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/type_traits \
   /usr/include/c++/15.2.0/typeinfo \
   /usr/include/c++/15.2.0/unordered_map \
+  /usr/include/c++/15.2.0/unordered_set \
   /usr/include/c++/15.2.0/variant \
   /usr/include/c++/15.2.0/vector \
   /usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/atomic_word.h \
@@ -2165,6 +2167,8 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: /home/deck/intellistar-cpp/native/
   /usr/include/asm-generic/errno.h \
   /usr/include/asm-generic/int-ll64.h \
   /usr/include/asm-generic/posix_types.h \
+  /usr/include/asm-generic/socket.h \
+  /usr/include/asm-generic/sockios.h \
   /usr/include/asm-generic/types.h \
   /usr/include/c++/15.2.0/array \
   /usr/include/c++/15.2.0/atomic \
@@ -2450,6 +2454,8 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: /home/deck/intellistar-cpp/native/
   /usr/include/x86_64-linux-gnu/asm/errno.h \
   /usr/include/x86_64-linux-gnu/asm/posix_types.h \
   /usr/include/x86_64-linux-gnu/asm/posix_types_64.h \
+  /usr/include/x86_64-linux-gnu/asm/socket.h \
+  /usr/include/x86_64-linux-gnu/asm/sockios.h \
   /usr/include/x86_64-linux-gnu/asm/types.h \
   /usr/include/x86_64-linux-gnu/asm/unistd.h \
   /usr/include/x86_64-linux-gnu/asm/unistd_64.h \
@@ -2504,6 +2510,9 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: /home/deck/intellistar-cpp/native/
   /usr/include/x86_64-linux-gnu/bits/sigstack.h \
   /usr/include/x86_64-linux-gnu/bits/sigstksz.h \
   /usr/include/x86_64-linux-gnu/bits/sigthread.h \
+  /usr/include/x86_64-linux-gnu/bits/sockaddr.h \
+  /usr/include/x86_64-linux-gnu/bits/socket.h \
+  /usr/include/x86_64-linux-gnu/bits/socket_type.h \
   /usr/include/x86_64-linux-gnu/bits/ss_flags.h \
   /usr/include/x86_64-linux-gnu/bits/stat.h \
   /usr/include/x86_64-linux-gnu/bits/stdint-intn.h \
@@ -2547,6 +2556,7 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: /home/deck/intellistar-cpp/native/
   /usr/include/x86_64-linux-gnu/bits/types/struct___jmp_buf_tag.h \
   /usr/include/x86_64-linux-gnu/bits/types/struct_iovec.h \
   /usr/include/x86_64-linux-gnu/bits/types/struct_itimerspec.h \
+  /usr/include/x86_64-linux-gnu/bits/types/struct_osockaddr.h \
   /usr/include/x86_64-linux-gnu/bits/types/struct_sched_param.h \
   /usr/include/x86_64-linux-gnu/bits/types/struct_sigstack.h \
   /usr/include/x86_64-linux-gnu/bits/types/struct_timespec.h \
@@ -2570,6 +2580,7 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o: /home/deck/intellistar-cpp/native/
   /usr/include/x86_64-linux-gnu/sys/cdefs.h \
   /usr/include/x86_64-linux-gnu/sys/select.h \
   /usr/include/x86_64-linux-gnu/sys/single_threaded.h \
+  /usr/include/x86_64-linux-gnu/sys/socket.h \
   /usr/include/x86_64-linux-gnu/sys/syscall.h \
   /usr/include/x86_64-linux-gnu/sys/time.h \
   /usr/include/x86_64-linux-gnu/sys/types.h \
@@ -2831,6 +2842,7 @@ CMakeFiles/intellistar-gl.dir/src/radar_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/bits/unique_lock.h \
   /usr/include/c++/15.2.0/bits/unique_ptr.h \
   /usr/include/c++/15.2.0/bits/unordered_map.h \
+  /usr/include/c++/15.2.0/bits/unordered_set.h \
   /usr/include/c++/15.2.0/bits/uses_allocator.h \
   /usr/include/c++/15.2.0/bits/uses_allocator_args.h \
   /usr/include/c++/15.2.0/bits/utility.h \
@@ -2845,6 +2857,7 @@ CMakeFiles/intellistar-gl.dir/src/radar_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/cmath \
   /usr/include/c++/15.2.0/compare \
   /usr/include/c++/15.2.0/concepts \
+  /usr/include/c++/15.2.0/condition_variable \
   /usr/include/c++/15.2.0/cstddef \
   /usr/include/c++/15.2.0/cstdint \
   /usr/include/c++/15.2.0/cstdio \
@@ -2914,6 +2927,7 @@ CMakeFiles/intellistar-gl.dir/src/radar_engine.cpp.o: /home/deck/intellistar-cpp
   /usr/include/c++/15.2.0/type_traits \
   /usr/include/c++/15.2.0/typeinfo \
   /usr/include/c++/15.2.0/unordered_map \
+  /usr/include/c++/15.2.0/unordered_set \
   /usr/include/c++/15.2.0/variant \
   /usr/include/c++/15.2.0/vector \
   /usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/atomic_word.h \
@@ -4098,6 +4112,7 @@ CMakeFiles/intellistar-gl.dir/src/weather_service.cpp.o: /home/deck/intellistar-
   /usr/include/c++/15.2.0/cmath \
   /usr/include/c++/15.2.0/compare \
   /usr/include/c++/15.2.0/concepts \
+  /usr/include/c++/15.2.0/condition_variable \
   /usr/include/c++/15.2.0/cstddef \
   /usr/include/c++/15.2.0/cstdint \
   /usr/include/c++/15.2.0/cstdio \
@@ -4511,8 +4526,6 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o:
 
 /usr/include/fcntl.h:
 
-/usr/include/c++/15.2.0/unordered_set:
-
 /usr/include/c++/15.2.0/csignal:
 
 /usr/include/curl/websockets.h:
@@ -4694,6 +4707,8 @@ CMakeFiles/intellistar-gl.dir/src/main.cpp.o:
 /usr/include/freetype2/freetype/config/ftheader.h:
 
 /usr/include/c++/15.2.0/x86_64-unknown-linux-gnu/bits/time_members.h:
+
+/usr/include/c++/15.2.0/unordered_set:
 
 /usr/include/c++/15.2.0/stack:
 

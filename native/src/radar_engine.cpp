@@ -637,7 +637,7 @@ void RadarEngine::enqueueWmsFetch(const MapRegionSpec& region, RadarLayerType la
                     b.minX, b.minY, b.maxX, b.maxY, reqW, reqH, formatIsoUtc(frameTs).c_str());
             }
 
-            HttpResponse resp = HttpClient::get(url, 8000);
+            HttpResponse resp = HttpClient::get(url, 12000);
             DecodedImage img;
             if (resp.ok() && !resp.body.empty()) {
                 img = AssetManager::decodePngMemory(resp.body.data(), resp.body.size());
@@ -650,7 +650,7 @@ void RadarEngine::enqueueWmsFetch(const MapRegionSpec& region, RadarLayerType la
                     "&BBOX=%.2f,%.2f,%.2f,%.2f&CRS=EPSG:3857&WIDTH=%d&HEIGHT=%d"
                     "&LAYERS=RADAR_1KM_RRAI&STYLES=Radar-Rain_14colors&INTERPOLATION=TRUE&FORMAT=image/png&TRANSPARENT=TRUE&TIME=%s",
                     b.minX, b.minY, b.maxX, b.maxY, reqW, reqH, iso.c_str());
-                HttpResponse fb = HttpClient::get(url, 8000);
+                HttpResponse fb = HttpClient::get(url, 12000);
                 if (fb.ok() && !fb.body.empty()) {
                     img = AssetManager::decodePngMemory(fb.body.data(), fb.body.size());
                 }
@@ -724,7 +724,8 @@ void RadarEngine::enqueueWindSnowDataFetch(const std::string& regionKey, std::ve
                   "&current=wind_speed_10m,wind_direction_10m,wind_gusts_10m&timezone=auto";
         }
 
-        json::Value doc = HttpClient::getJson(url, 3500);
+        json::Value doc = HttpClient::getJson(url, 6000);
+        if (!doc.isArray() && !doc.isObject()) return;
         auto parseOne = [&](size_t idx, const json::Value& item) {
             if (idx >= cities.size() || !item.isObject()) return;
             const auto& cur = item.get("current");
@@ -763,7 +764,17 @@ void RadarEngine::processPendingUploads() {
     for (auto& u : batch) {
         if (u.frameIdx == -2) {
             auto it = layerFrames_.find(u.layerKey);
-            if (it != layerFrames_.end()) it->second.fetching = false;
+            if (it != layerFrames_.end()) {
+                it->second.fetching = false;
+                bool anyValid = false;
+                for (GLuint t : it->second.textures) {
+                    if (t != 0) { anyValid = true; break; }
+                }
+                if (!anyValid) {
+                    // Retry in 30s instead of locking out for 5 minutes when all frames failed
+                    it->second.fetchedAtMs = nowEpochMs() - 270000;
+                }
+            }
             continue;
         }
         if (!u.img.valid()) continue;

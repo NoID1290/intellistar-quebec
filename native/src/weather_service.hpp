@@ -5,6 +5,7 @@
 #include "config.hpp"
 #include "json.hpp"
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -13,6 +14,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 struct CurrentConditionsData {
@@ -216,6 +218,7 @@ public:
     void stop();
 
     void triggerImmediateFetch();
+    void fetchOnceSync();
     void triggerAlertTest(const std::string& mode, const std::string& type, bool includeCrawl, int durationSec);
     void clearAlertTest();
 
@@ -268,14 +271,26 @@ private:
         int64_t untilMs = 0;
     };
 
+    struct OpenMeteoCityData {
+        CityObsSummary obs;
+        std::vector<WeekDayItem> weekAhead;
+        std::vector<int> mapForecastTemp;
+        std::vector<int> mapForecastIcon;
+        bool hasObs = false;
+        bool hasWeek = false;
+    };
+
     void fetchLoop();
     void pollLoop();
     void performFullFetch();
 
     std::string findNearestEcccStation(double lat, double lon) const;
-    json::Value fetchEcccStationCached(const std::string& stationId);
+    json::Value fetchEcccStationCached(const std::string& stationId, long timeoutMs = 8000, bool allowStale = false);
+    void prefetchUniqueEcccStations();
     bool extractEcccCityObs(const json::Value& item, CityObsSummary& out, bool metric) const;
-    void fetchMainCityEcccOrTwc(WeatherSnapshot& snap);
+    void fetchMainCityEcccOrTwc(WeatherSnapshot& snap, bool& gotEcccCurrent, bool& gotEcccForecast, bool& gotEcccDayparts);
+    void fetchMainCityFromOpenMeteo(WeatherSnapshot& snap, bool needCurrent, bool needForecasts, bool needDayparts, bool needAlmanacYesterday);
+    void fetchOpenMeteoBatch(const std::vector<CityCoord>& missing, std::unordered_map<std::string, OpenMeteoCityData>& outMap, bool needWeekAhead);
     void fetchCityList(const std::vector<CityCoord>& list, std::vector<CityObsSummary>& out, bool withHighLow);
     void fetchQuebecWeekAhead(WeatherSnapshot& snap);
     void fetchMapCities(WeatherSnapshot& snap);
@@ -303,9 +318,16 @@ private:
     std::vector<std::string> quebecAlertTypes_;
     std::vector<std::pair<std::string, std::string>> frPhrases_;   // longest-first
 
-    // Station cache (3 min TTL)
+    // Station cache (3 min fresh TTL, 30 min stale fallback TTL) + in-flight dedup + circuit breaker
     mutable std::mutex cacheMu_;
+    std::condition_variable cacheCv_;
     std::unordered_map<std::string, std::pair<int64_t, json::Value>> ecccCache_;
+    std::unordered_set<std::string> inFlightStations_;
+    std::mutex ecccSemMu_;
+    std::condition_variable ecccSemCv_;
+    int ecccActiveReqs_ = 0;
+    std::atomic<int> ecccConsecutiveFails_{0};
+    std::atomic<int64_t> ecccCircuitOpenUntilMs_{0};
 
     // Snapshot & alert filter state
     mutable std::mutex snapMu_;
